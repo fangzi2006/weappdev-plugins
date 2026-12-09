@@ -4,7 +4,7 @@
 
 ## 安装方式
 
-1. 复制下方对应插件的 **GitHub Raw** 或 **jsDelivr 加速** 链接；
+1. 复制下方对应插件的 **GitHub Raw**、**jsDelivr 加速** 或 **gh-proxy 镜像** 链接；
 2. 打开 WeAppDev -> 插件管理 -> **远程 URL 安装**，粘贴链接并启用；
 3. 关闭并重新打开目标小程序即可在悬浮球中看到插件。
 
@@ -33,6 +33,10 @@
   ```text
   https://cdn.jsdelivr.net/gh/fangzi2006/weappdev-plugins@main/plugins/sys-mock-loc.html
   ```
+* **gh-proxy 镜像加速**（jsDelivr 不可用时备用）：
+  ```text
+  https://v4.gh-proxy.org/https://raw.githubusercontent.com/fangzi2006/weappdev-plugins/main/plugins/sys-mock-loc.html
+  ```
 
 **主要功能**：
 * 实时桥接 Android `LocationManager`，让小程序跟随安卓系统模拟位置应用动态移动；
@@ -50,6 +54,10 @@
 * **jsDelivr 加速直链**（国内网络推荐）：
   ```text
   https://cdn.jsdelivr.net/gh/fangzi2006/weappdev-plugins@main/plugins/mock-run.html
+  ```
+* **gh-proxy 镜像加速**（jsDelivr 不可用时备用）：
+  ```text
+  https://v4.gh-proxy.org/https://raw.githubusercontent.com/fangzi2006/weappdev-plugins/main/plugins/mock-run.html
   ```
 
 **主要功能**：
@@ -69,6 +77,10 @@
 * **jsDelivr 加速直链**（国内网络推荐）：
   ```text
   https://cdn.jsdelivr.net/gh/fangzi2006/weappdev-plugins@main/plugins/qust-run.html
+  ```
+* **gh-proxy 镜像加速**（jsDelivr 不可用时备用）：
+  ```text
+  https://v4.gh-proxy.org/https://raw.githubusercontent.com/fangzi2006/weappdev-plugins/main/plugins/qust-run.html
   ```
 
 **主要功能**：
