@@ -1,0 +1,753 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>系统模拟定位桥接</title>
+<script id="wad-manifest" type="application/json">
+{
+  "package": "sys-mock-loc",
+  "name": "系统模拟定位桥接",
+  "version": "1.2.0",
+  "versionCode": 120,
+  "author": "fangzi2006",
+  "description": "实时读取安卓系统模拟位置应用（LocationManager）的动态坐标与速度并同步到微信小程序，支持 0.2s~3s 刷新、自动补算跑步速度与一键修正地图偏移。",
+  "appIds": ["*"],
+  "exportable": true,
+  "logicPhase": "beforeBusinessBundle"
+}
+</script>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #0f172a;
+    color: #e2e8f0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .wrap {
+    padding: 12px;
+    max-width: 560px;
+    margin: 0 auto;
+  }
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #f8fafc;
+  }
+  .badge {
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .badge-on { background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.4); }
+  .badge-off { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+  .badge-err { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(248, 113, 113, 0.4); }
+
+  .card {
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 10px;
+    padding: 12px;
+    margin-bottom: 10px;
+  }
+  .card-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #94a3b8;
+    margin-bottom: 8px;
+  }
+  .btn-row {
+    display: flex;
+    gap: 8px;
+  }
+  button {
+    appearance: none;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    flex: 1;
+  }
+  .btn-primary { background: #2563eb; color: #fff; }
+  .btn-danger { background: #dc2626; color: #fff; }
+  .btn-secondary { background: #334155; color: #e2e8f0; }
+  button:active { opacity: 0.85; }
+
+  .speed-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .pill {
+    background: #0f172a;
+    color: #cbd5e1;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 8px 4px;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: center;
+    flex: none;
+  }
+  .pill.active {
+    background: #2563eb;
+    color: #ffffff;
+    border-color: #60a5fa;
+  }
+  .pill-sub {
+    display: block;
+    font-size: 10px;
+    font-weight: 400;
+    opacity: 0.8;
+    margin-top: 1px;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .kv {
+    background: #0f172a;
+    border: 1px solid #293548;
+    border-radius: 8px;
+    padding: 8px;
+  }
+  .kv-full { grid-column: 1 / -1; }
+  .kv-k { font-size: 11px; color: #94a3b8; margin-bottom: 2px; }
+  .kv-v { font-size: 13px; font-weight: 600; color: #f1f5f9; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 0;
+    border-bottom: 1px solid #293548;
+    gap: 12px;
+  }
+  .row:last-child { border-bottom: none; padding-bottom: 0; }
+  .row:first-of-type { padding-top: 2px; }
+  .row-label { font-size: 14px; font-weight: 600; color: #f1f5f9; }
+  .row-sub { font-size: 11px; color: #94a3b8; margin-top: 3px; }
+
+  /* Toggle switch */
+  .switch {
+    position: relative;
+    display: inline-block;
+    width: 44px;
+    height: 24px;
+    flex-shrink: 0;
+  }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute;
+    cursor: pointer;
+    inset: 0;
+    background: #475569;
+    border-radius: 24px;
+    transition: 0.2s;
+  }
+  .slider:before {
+    position: absolute;
+    content: "";
+    height: 18px;
+    width: 18px;
+    left: 3px;
+    bottom: 3px;
+    background: #ffffff;
+    border-radius: 50%;
+    transition: 0.2s;
+  }
+  .switch input:checked + .slider { background: #22c55e; }
+  .switch input:checked + .slider:before { transform: translateX(20px); }
+
+  .msg {
+    font-size: 11px;
+    color: #94a3b8;
+    margin-top: 8px;
+    word-break: break-word;
+  }
+  @media (orientation: landscape) {
+    .wrap { max-width: 760px; padding: 8px 12px; }
+    .speed-grid { grid-template-columns: repeat(6, 1fr); }
+    .card { padding: 10px; margin-bottom: 8px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div class="title">系统模拟定位</div>
+    <span id="badge" class="badge badge-off">加载中</span>
+  </div>
+
+  <div class="card">
+    <div class="btn-row">
+      <button id="btnToggle" class="btn-primary">开启跟随模拟定位</button>
+      <button id="btnSyncNow" class="btn-secondary" style="flex: 0 0 92px;">刷新一次</button>
+    </div>
+    <div id="statusMsg" class="msg">正在连接后台...</div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">刷新速度（越小越跟手）</div>
+    <div id="speedGrid" class="speed-grid">
+      <button class="pill" data-ms="200">0.2秒<span class="pill-sub">极速</span></button>
+      <button class="pill" data-ms="300">0.3秒<span class="pill-sub">很快</span></button>
+      <button class="pill" data-ms="500">0.5秒<span class="pill-sub">推荐</span></button>
+      <button class="pill" data-ms="1000">1.0秒<span class="pill-sub">标准</span></button>
+      <button class="pill" data-ms="2000">2.0秒<span class="pill-sub">省电</span></button>
+      <button class="pill" data-ms="3000">3.0秒<span class="pill-sub">超省电</span></button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <div class="row-label">修正地图偏移</div>
+        <div class="row-sub">如果地图上的位置和你选的点偏了几百米，切换这个开关即可</div>
+      </div>
+      <label class="switch">
+        <input id="chkGcj" type="checkbox" checked>
+        <span class="slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">当前状态</div>
+    <div class="grid">
+      <div class="kv kv-full">
+        <div class="kv-k">当前位置（纬度, 经度）</div>
+        <div id="vOutCoord" class="kv-v">--</div>
+      </div>
+      <div class="kv">
+        <div class="kv-k">当前移动速度</div>
+        <div id="vSpeed" class="kv-v">--</div>
+      </div>
+      <div class="kv">
+        <div class="kv-k">已同步次数</div>
+        <div id="vMeta" class="kv-v">--</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 1. Logic layer preload -->
+<script type="text/plain" data-hook="logic">
+(function () {
+  if (globalThis.__WAD_SYS_MOCK_LOC__) return;
+
+  var state = {
+    enabled: false,
+    watching: false,
+    lastLoc: null,
+    listeners: []
+  };
+
+  function buildPayload(loc, reqType) {
+    var useWgs = String(reqType || '').toLowerCase() === 'wgs84';
+    return {
+      latitude: useWgs ? loc.wgsLat : loc.gcjLat,
+      longitude: useWgs ? loc.wgsLng : loc.gcjLng,
+      speed: typeof loc.speed === 'number' ? loc.speed : 0,
+      accuracy: typeof loc.accuracy === 'number' ? loc.accuracy : 5,
+      altitude: typeof loc.altitude === 'number' ? loc.altitude : 0,
+      verticalAccuracy: typeof loc.accuracy === 'number' ? loc.accuracy : 5,
+      horizontalAccuracy: typeof loc.accuracy === 'number' ? loc.accuracy : 5,
+      errMsg: 'getLocation:ok'
+    };
+  }
+
+  function dispatchLocation(loc) {
+    if (!state.enabled || !state.watching || !loc) return;
+    var payload = {
+      latitude: loc.gcjLat,
+      longitude: loc.gcjLng,
+      speed: typeof loc.speed === 'number' ? loc.speed : 0,
+      accuracy: typeof loc.accuracy === 'number' ? loc.accuracy : 5,
+      altitude: typeof loc.altitude === 'number' ? loc.altitude : 0,
+      verticalAccuracy: typeof loc.accuracy === 'number' ? loc.accuracy : 5,
+      horizontalAccuracy: typeof loc.accuracy === 'number' ? loc.accuracy : 5
+    };
+    var list = state.listeners.slice();
+    for (var i = 0; i < list.length; i++) {
+      try { list[i](payload); } catch (e) {}
+    }
+  }
+
+  globalThis.__WAD_SYS_MOCK_LOC__ = {
+    update: function (loc) {
+      state.enabled = !!(loc && loc.enabled);
+      if (loc && typeof loc.gcjLat === 'number' && typeof loc.gcjLng === 'number') {
+        state.lastLoc = loc;
+        dispatchLocation(loc);
+      }
+      return { ok: true, watching: state.watching, listeners: state.listeners.length };
+    },
+    setEnabled: function (flag) {
+      state.enabled = !!flag;
+      return { ok: true, enabled: state.enabled };
+    },
+    status: function () {
+      return { enabled: state.enabled, watching: state.watching, listeners: state.listeners.length, hasLoc: !!state.lastLoc };
+    }
+  };
+
+  if (typeof wx !== 'undefined' && typeof wadLogic !== 'undefined' && wadLogic.hook) {
+    wadLogic.hook(wx, 'getLocation', function (orig, opt) {
+      if (state.enabled && state.lastLoc) {
+        var res = buildPayload(state.lastLoc, opt && opt.type);
+        setTimeout(function () {
+          try { opt && typeof opt.success === 'function' && opt.success(res); } catch (e) {}
+          try { opt && typeof opt.complete === 'function' && opt.complete(res); } catch (e) {}
+        }, 5);
+        return;
+      }
+      return orig.apply(this, Array.prototype.slice.call(arguments, 1));
+    });
+
+    wadLogic.hook(wx, 'onLocationChange', function (orig, cb) {
+      if (typeof cb === 'function' && state.listeners.indexOf(cb) < 0) {
+        state.listeners.push(cb);
+      }
+      if (state.enabled) {
+        return;
+      }
+      return orig.apply(this, Array.prototype.slice.call(arguments, 1));
+    });
+
+    wadLogic.hook(wx, 'offLocationChange', function (orig, cb) {
+      if (typeof cb === 'function') {
+        var idx = state.listeners.indexOf(cb);
+        if (idx >= 0) state.listeners.splice(idx, 1);
+      } else {
+        state.listeners = [];
+      }
+      return orig.apply(this, Array.prototype.slice.call(arguments, 1));
+    });
+
+    wadLogic.hook(wx, 'startLocationUpdate', function (orig, opt) {
+      state.watching = true;
+      if (state.enabled) {
+        var res = { errMsg: 'startLocationUpdate:ok' };
+        setTimeout(function () {
+          try { opt && typeof opt.success === 'function' && opt.success(res); } catch (e) {}
+          try { opt && typeof opt.complete === 'function' && opt.complete(res); } catch (e) {}
+          if (state.lastLoc) dispatchLocation(state.lastLoc);
+        }, 5);
+        return;
+      }
+      return orig.apply(this, Array.prototype.slice.call(arguments, 1));
+    });
+
+    wadLogic.hook(wx, 'startLocationUpdateBackground', function (orig, opt) {
+      state.watching = true;
+      if (state.enabled) {
+        var res = { errMsg: 'startLocationUpdateBackground:ok' };
+        setTimeout(function () {
+          try { opt && typeof opt.success === 'function' && opt.success(res); } catch (e) {}
+          try { opt && typeof opt.complete === 'function' && opt.complete(res); } catch (e) {}
+          if (state.lastLoc) dispatchLocation(state.lastLoc);
+        }, 5);
+        return;
+      }
+      return orig.apply(this, Array.prototype.slice.call(arguments, 1));
+    });
+
+    wadLogic.hook(wx, 'stopLocationUpdate', function (orig, opt) {
+      state.watching = false;
+      if (state.enabled) {
+        var res = { errMsg: 'stopLocationUpdate:ok' };
+        setTimeout(function () {
+          try { opt && typeof opt.success === 'function' && opt.success(res); } catch (e) {}
+          try { opt && typeof opt.complete === 'function' && opt.complete(res); } catch (e) {}
+        }, 5);
+        return;
+      }
+      return orig.apply(this, Array.prototype.slice.call(arguments, 1));
+    });
+  }
+})();
+</script>
+
+<!-- 2. Mandatory Hub QuickJS background worker -->
+<script type="text/plain" data-hook="background">
+(async function () {
+  var CFG_KEY = 'sys_mock_loc_cfg_v2';
+  var cfg = {
+    enabled: true,
+    convertToGcj02: true,
+    intervalMs: 500
+  };
+  var runtime = {
+    running: false,
+    syncCount: 0,
+    lastError: '',
+    lastLoc: null,
+    prevPoint: null,
+    lastAppliedLat: null,
+    lastAppliedLng: null,
+    timerId: null
+  };
+
+  function outOfChina(lat, lng) {
+    return lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271;
+  }
+  function transformLat(x, y) {
+    var ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+    ret += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+    ret += (20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin(y / 3.0 * Math.PI)) * 2.0 / 3.0;
+    ret += (160.0 * Math.sin(y / 12.0 * Math.PI) + 320 * Math.sin(y * Math.PI / 30.0)) * 2.0 / 3.0;
+    return ret;
+  }
+  function transformLng(x, y) {
+    var ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+    ret += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+    ret += (20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin(x / 3.0 * Math.PI)) * 2.0 / 3.0;
+    ret += (150.0 * Math.sin(x / 12.0 * Math.PI) + 300.0 * Math.sin(x / 30.0 * Math.PI)) * 2.0 / 3.0;
+    return ret;
+  }
+  function wgs84ToGcj02(lat, lng) {
+    if (outOfChina(lat, lng)) return { lat: lat, lng: lng };
+    var a = 6378245.0;
+    var ee = 0.00669342162296594323;
+    var dLat = transformLat(lng - 105.0, lat - 35.0);
+    var dLng = transformLng(lng - 105.0, lat - 35.0);
+    var radLat = lat / 180.0 * Math.PI;
+    var magic = Math.sin(radLat);
+    magic = 1 - ee * magic * magic;
+    var sqrtMagic = Math.sqrt(magic);
+    dLat = (dLat * 180.0) / ((a * (1 - ee)) / (magic * sqrtMagic) * Math.PI);
+    dLng = (dLng * 180.0) / (a / sqrtMagic * Math.cos(radLat) * Math.PI);
+    return { lat: lat + dLat, lng: lng + dLng };
+  }
+  function calcDistMeters(lat1, lng1, lat2, lng2) {
+    var radLat1 = lat1 * Math.PI / 180.0;
+    var radLat2 = lat2 * Math.PI / 180.0;
+    var a = radLat1 - radLat2;
+    var b = (lng1 - lng2) * Math.PI / 180.0;
+    var s = 2 * Math.asin(Math.sqrt(
+      Math.pow(Math.sin(a / 2), 2) +
+      Math.cos(radLat1) * Math.cos(radLat2) * Math.pow(Math.sin(b / 2), 2)
+    ));
+    return s * 6378137.0;
+  }
+
+  async function publishState() {
+    try {
+      await wad.state.set('snap', {
+        cfg: cfg,
+        syncCount: runtime.syncCount,
+        lastError: runtime.lastError,
+        lastLoc: runtime.lastLoc,
+        updatedAt: Date.now()
+      });
+    } catch (e) {}
+  }
+
+  async function saveCfg() {
+    try {
+      await wad.localStorage.set(CFG_KEY, cfg);
+    } catch (e) {}
+  }
+
+  async function pushToLogic(payload) {
+    try {
+      var expr = 'globalThis.__WAD_SYS_MOCK_LOC__ && globalThis.__WAD_SYS_MOCK_LOC__.update(' + JSON.stringify(payload) + ')';
+      await wad.runtime.logicRuntime.eval({ expression: expr });
+    } catch (e) {}
+  }
+
+  async function syncOnce() {
+    if (!cfg.enabled) return { ok: false, reason: 'disabled' };
+    try {
+      var sys = await wad.location.getSystemRealLocation({ timeout: 2500 });
+      if (!sys || !sys.ok || typeof sys.latitude !== 'number' || typeof sys.longitude !== 'number') {
+        runtime.lastError = (sys && (sys.message || sys.error)) || '获取安卓系统定位失败';
+        await publishState();
+        return { ok: false, error: runtime.lastError };
+      }
+
+      var wgsLat = sys.latitude;
+      var wgsLng = sys.longitude;
+      var gcj = cfg.convertToGcj02 ? wgs84ToGcj02(wgsLat, wgsLng) : { lat: wgsLat, lng: wgsLng };
+
+      var now = Date.now();
+      var speed = typeof sys.speed === 'number' && isFinite(sys.speed) ? sys.speed : 0;
+      if (speed <= 0.05 && runtime.prevPoint) {
+        var dtSec = (now - runtime.prevPoint.ts) / 1000.0;
+        if (dtSec > 0.1 && dtSec < 30) {
+          var dist = calcDistMeters(runtime.prevPoint.lat, runtime.prevPoint.lng, gcj.lat, gcj.lng);
+          if (dist > 0.15) {
+            speed = Number((dist / dtSec).toFixed(2));
+          }
+        }
+      }
+      runtime.prevPoint = { lat: gcj.lat, lng: gcj.lng, ts: now };
+
+      // 1. Update container location whenever coordinate changed (~0.1m threshold)
+      var moved = runtime.lastAppliedLat === null ||
+        Math.abs(gcj.lat - runtime.lastAppliedLat) > 0.000001 ||
+        Math.abs(gcj.lng - runtime.lastAppliedLng) > 0.000001;
+      if (moved) {
+        await wad.location.setMiniAppLocation({
+          appId: '*',
+          latitude: gcj.lat,
+          longitude: gcj.lng,
+          coordType: 'gcj02'
+        });
+        runtime.lastAppliedLat = gcj.lat;
+        runtime.lastAppliedLng = gcj.lng;
+      }
+
+      // 2. Push real-time update to logic layer hook
+      var locObj = {
+        enabled: true,
+        wgsLat: wgsLat,
+        wgsLng: wgsLng,
+        gcjLat: gcj.lat,
+        gcjLng: gcj.lng,
+        speed: speed,
+        accuracy: typeof sys.accuracy === 'number' ? sys.accuracy : 5,
+        altitude: typeof sys.altitude === 'number' ? sys.altitude : 0,
+        bearing: typeof sys.bearing === 'number' ? sys.bearing : 0,
+        provider: sys.provider || 'unknown',
+        ageMs: typeof sys.ageMs === 'number' ? sys.ageMs : 0,
+        ts: now
+      };
+      await pushToLogic(locObj);
+
+      runtime.syncCount += 1;
+      runtime.lastError = '';
+      runtime.lastLoc = locObj;
+      await publishState();
+      return { ok: true, loc: locObj };
+    } catch (e) {
+      runtime.lastError = String((e && e.message) || e);
+      await publishState();
+      return { ok: false, error: runtime.lastError };
+    }
+  }
+
+  function stopLoop() {
+    runtime.running = false;
+    if (runtime.timerId !== null) {
+      clearTimeout(runtime.timerId);
+      runtime.timerId = null;
+    }
+  }
+
+  function scheduleNext(elapsedMs) {
+    if (!runtime.running || !cfg.enabled) return;
+    var target = Math.max(150, Math.min(10000, Number(cfg.intervalMs) || 500));
+    var wait = Math.max(50, target - (elapsedMs || 0));
+    runtime.timerId = setTimeout(async function () {
+      runtime.timerId = null;
+      if (!runtime.running || !cfg.enabled) return;
+      var t0 = Date.now();
+      await syncOnce();
+      scheduleNext(Date.now() - t0);
+    }, wait);
+  }
+
+  async function startLoop() {
+    stopLoop();
+    if (!cfg.enabled) return;
+    runtime.running = true;
+    var t0 = Date.now();
+    await syncOnce();
+    scheduleNext(Date.now() - t0);
+  }
+
+  async function disableBridge() {
+    cfg.enabled = false;
+    stopLoop();
+    runtime.lastAppliedLat = null;
+    runtime.lastAppliedLng = null;
+    await saveCfg();
+    try { await wad.location.clearMiniAppLocationModify({ appId: '*' }); } catch (e) {}
+    try {
+      await wad.runtime.logicRuntime.eval({
+        expression: 'globalThis.__WAD_SYS_MOCK_LOC__ && globalThis.__WAD_SYS_MOCK_LOC__.setEnabled(false)'
+      });
+    } catch (e) {}
+    await publishState();
+  }
+
+  wad.message.handle('getState', async function () {
+    return {
+      cfg: cfg,
+      syncCount: runtime.syncCount,
+      lastError: runtime.lastError,
+      lastLoc: runtime.lastLoc
+    };
+  });
+
+  wad.message.handle('setConfig', async function (patch) {
+    var prevEnabled = cfg.enabled;
+    var intervalChanged = patch && typeof patch.intervalMs === 'number' && patch.intervalMs !== cfg.intervalMs;
+    if (patch && typeof patch.convertToGcj02 === 'boolean') cfg.convertToGcj02 = patch.convertToGcj02;
+    if (patch && typeof patch.intervalMs === 'number') cfg.intervalMs = patch.intervalMs;
+    if (patch && typeof patch.enabled === 'boolean') cfg.enabled = patch.enabled;
+    runtime.lastAppliedLat = null;
+    runtime.lastAppliedLng = null;
+    await saveCfg();
+
+    if (!cfg.enabled) {
+      await disableBridge();
+    } else if (!prevEnabled || !runtime.running || intervalChanged) {
+      await startLoop();
+    } else {
+      await syncOnce();
+    }
+    return { ok: true, cfg: cfg };
+  });
+
+  wad.message.handle('syncNow', async function () {
+    if (!cfg.enabled) {
+      cfg.enabled = true;
+      await saveCfg();
+      await startLoop();
+      return { ok: true };
+    }
+    return await syncOnce();
+  });
+
+  await wad.ready();
+
+  try {
+    var saved = await wad.localStorage.get(CFG_KEY);
+    if (saved && typeof saved === 'object') {
+      if (typeof saved.enabled === 'boolean') cfg.enabled = saved.enabled;
+      if (typeof saved.convertToGcj02 === 'boolean') cfg.convertToGcj02 = saved.convertToGcj02;
+      if (typeof saved.intervalMs === 'number') cfg.intervalMs = saved.intervalMs;
+    }
+  } catch (e) {}
+
+  await publishState();
+  if (cfg.enabled) {
+    await startLoop();
+  }
+})();
+</script>
+
+<!-- 3. Panel UI script -->
+<script>
+(function () {
+  var elBadge = document.getElementById('badge');
+  var elBtnToggle = document.getElementById('btnToggle');
+  var elBtnSyncNow = document.getElementById('btnSyncNow');
+  var elStatusMsg = document.getElementById('statusMsg');
+  var elOutCoord = document.getElementById('vOutCoord');
+  var elSpeed = document.getElementById('vSpeed');
+  var elMeta = document.getElementById('vMeta');
+  var elChkGcj = document.getElementById('chkGcj');
+  var pillBtns = document.querySelectorAll('#speedGrid .pill');
+
+  var currentEnabled = false;
+
+  function fmt(n) {
+    return typeof n === 'number' && isFinite(n) ? n.toFixed(6) : '--';
+  }
+
+  function highlightInterval(ms) {
+    for (var i = 0; i < pillBtns.length; i++) {
+      var v = Number(pillBtns[i].getAttribute('data-ms'));
+      if (v === Number(ms)) {
+        pillBtns[i].classList.add('active');
+      } else {
+        pillBtns[i].classList.remove('active');
+      }
+    }
+  }
+
+  function render(snap) {
+    if (!snap || !snap.cfg) return;
+    var cfg = snap.cfg;
+    currentEnabled = !!cfg.enabled;
+
+    elChkGcj.checked = !!cfg.convertToGcj02;
+    highlightInterval(cfg.intervalMs || 500);
+
+    if (snap.lastError && currentEnabled) {
+      elBadge.className = 'badge badge-err';
+      elBadge.textContent = '读取异常';
+      elStatusMsg.textContent = '异常：' + snap.lastError;
+    } else if (currentEnabled) {
+      elBadge.className = 'badge badge-on';
+      elBadge.textContent = '已开启';
+      elStatusMsg.textContent = '正在跟随安卓模拟定位（每 ' + ((cfg.intervalMs || 500) / 1000) + ' 秒刷新一次）';
+    } else {
+      elBadge.className = 'badge badge-off';
+      elBadge.textContent = '已关闭';
+      elStatusMsg.textContent = '已恢复小程序原本的定位';
+    }
+
+    elBtnToggle.textContent = currentEnabled ? '关闭跟随模拟定位' : '开启跟随模拟定位';
+    elBtnToggle.className = currentEnabled ? 'btn-danger' : 'btn-primary';
+
+    var loc = snap.lastLoc;
+    if (loc) {
+      elOutCoord.textContent = fmt(loc.gcjLat) + ', ' + fmt(loc.gcjLng);
+      var sp = typeof loc.speed === 'number' ? loc.speed : 0;
+      var kmh = (sp * 3.6).toFixed(1);
+      elSpeed.textContent = sp.toFixed(2) + ' m/s (' + kmh + ' km/h)';
+      elMeta.textContent = '第 ' + (snap.syncCount || 0) + ' 次';
+    }
+  }
+
+  wad.state.watch(function (all) {
+    if (all && all.snap) render(all.snap);
+  });
+
+  elBtnToggle.onclick = async function () {
+    await wad.ready();
+    await wad.message.callBackground('setConfig', { enabled: !currentEnabled });
+  };
+
+  elBtnSyncNow.onclick = async function () {
+    await wad.ready();
+    await wad.message.callBackground('syncNow', {});
+  };
+
+  elChkGcj.onchange = async function () {
+    await wad.ready();
+    await wad.message.callBackground('setConfig', { convertToGcj02: !!elChkGcj.checked });
+  };
+
+  for (var i = 0; i < pillBtns.length; i++) {
+    pillBtns[i].onclick = (function (btn) {
+      return async function () {
+        var ms = Number(btn.getAttribute('data-ms')) || 500;
+        highlightInterval(ms);
+        await wad.ready();
+        await wad.message.callBackground('setConfig', { intervalMs: ms });
+      };
+    })(pillBtns[i]);
+  }
+
+  wad.ready().then(function () {
+    return wad.message.callBackground('getState', {});
+  }).then(function (snap) {
+    if (snap) render(snap);
+  }).catch(function (e) {
+    elStatusMsg.textContent = '初始化失败：' + String((e && e.message) || e);
+  });
+})();
+</script>
+</body>
+</html>
