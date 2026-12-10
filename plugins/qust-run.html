@@ -8,10 +8,10 @@
 {
   "package": "qust-run",
   "name": "青科校园跑",
-  "version": "1.1.0",
-  "versionCode": 110,
+  "version": "1.2.0",
+  "versionCode": 120,
   "author": "fangzi2006",
-  "description": "青科校园跑特供版（爱体育/爱跑步Run）：开机即用虚拟定位，实时同步里程/时长/平均配速与三态打卡点，支持成绩有效自动提交、独立设置页与精准墙钟跑步",
+  "description": "青科校园跑特供版（爱体育/爱跑步Run）：一键自动规划校内打卡路线并自动控速补距、成绩有效自动提交、实时同步里程/时长/平均配速与三态打卡点",
   "appIds": ["wxfdec4683ede4b687"],
   "exportable": true
 }
@@ -1027,6 +1027,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
   .c-primary { background: #2563eb; }
   .c-warn { background: #d97706; }
   .c-danger { background: #dc2626; }
+  .c-auto { background: #059669; color: #fff; }
+  .c-auto.active { background: #dc2626; color: #fff; }
   .c-ghost { background: #1e293b; border: 1px solid #334155; color: #e2e8f0; }
   .c-ghost.on { background: rgba(16,185,129,0.2); border-color: rgba(52,211,153,0.5); color: #6ee7b7; }
 
@@ -1410,19 +1412,20 @@ svg.leaflet-image-layer.leaflet-interactive path {
 
   <div class="dock">
     <div id="speedRow" class="speed-row">
-      <button class="spd-pill" data-idx="0">慢走<span>10'00"</span></button>
-      <button class="spd-pill active" data-idx="1">慢跑<span>6'00"</span></button>
-      <button class="spd-pill" data-idx="2">正常跑<span>5'00"</span></button>
-      <button class="spd-pill" data-idx="3">快跑<span>4'00"</span></button>
+      <button class="spd-pill" data-idx="0">慢走<span>1.2m/s</span></button>
+      <button class="spd-pill active" data-idx="1">慢跑<span>2.8m/s</span></button>
+      <button class="spd-pill" data-idx="2">正常跑<span>3.5m/s</span></button>
+      <button class="spd-pill" data-idx="3">快跑<span>5.0m/s</span></button>
     </div>
     <div class="slider-row">
-      <input id="speedSlider" type="range" min="180" max="900" step="10" value="360">
-      <span id="speedLabel" class="slider-val" title="点击切换配速/速度单位" style="cursor:pointer;">6'00"/km · 2.8m/s</span>
+      <input id="speedSlider" type="range" min="1.0" max="8.0" step="0.1" value="2.8">
+      <span id="speedLabel" class="slider-val">2.8 m/s · 5'57"/km</span>
     </div>
     <div class="ctrl-row">
+      <button id="btnAutoRun" class="ctrl-btn c-auto">自动跑</button>
       <button id="btnPauseResume" class="ctrl-btn c-warn" disabled>暂停</button>
-      <button id="btnUndo" class="ctrl-btn c-ghost" disabled>撤销点</button>
-      <button id="btnClear" class="ctrl-btn c-danger" disabled>清空点</button>
+      <button id="btnUndo" class="ctrl-btn c-ghost" disabled>撤销</button>
+      <button id="btnClear" class="ctrl-btn c-danger" disabled>清空</button>
     </div>
   </div>
 </div>
@@ -1435,18 +1438,18 @@ svg.leaflet-image-layer.leaflet-interactive path {
   </div>
   <div class="settings-body">
     <div class="cfg-card">
-      <div class="cfg-card-title">成绩有效自动提交</div>
+      <div class="cfg-card-title">自动校园跑 & 成绩提交</div>
       <div class="cfg-item">
         <div class="cfg-info">
           <div class="cfg-label">达标后自动提交成绩</div>
-          <div class="cfg-desc">满足下方条件后自动停止并调用服务端校验，确认有效才提交</div>
+          <div class="cfg-desc">自动检测小程序打卡完成且距离/配速达标，经服务端确认有效后自动提交</div>
         </div>
         <button id="swAutoSubmit" class="switch" type="button"></button>
       </div>
       <div class="cfg-item">
         <div class="cfg-info">
           <div class="cfg-label">目标有效距离</div>
-          <div class="cfg-desc">小程序显示总距离达到该值才触发</div>
+          <div class="cfg-desc">小程序显示总距离达到该值才结束；未达标会自动沿校内打卡点补刷距离</div>
         </div>
         <div class="cfg-input-group">
           <input id="inpTargetKm" class="cfg-num" type="number" min="0.1" max="20" step="0.1" value="2.0">
@@ -1456,7 +1459,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       <div class="cfg-item">
         <div class="cfg-info">
           <div class="cfg-label">有效平均配速区间</div>
-          <div class="cfg-desc">平均配速(分/公里)需落在此范围内</div>
+          <div class="cfg-desc">自动跑期间若平均配速偏快或偏慢，会自动调速拉回此区间</div>
         </div>
         <div class="cfg-input-group">
           <input id="inpMinPace" class="cfg-num" type="number" min="1.5" max="15" step="0.5" value="3.0" style="width:46px;">
@@ -1465,14 +1468,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
           <span class="cfg-unit">分</span>
         </div>
       </div>
-      <div class="cfg-item">
-        <div class="cfg-info">
-          <div class="cfg-label">要求全部打卡完成</div>
-          <div class="cfg-desc">所有打卡点均已打卡后才允许自动提交</div>
-        </div>
-        <button id="swReqCp" class="switch on" type="button"></button>
-      </div>
-      <div id="autoSubmitStatus" class="cfg-status-box">当前未开始跑步，进入小程序点击 GO 后实时检测。</div>
+      <div id="autoSubmitStatus" class="cfg-status-box">打卡点要求由小程序自动检测（全部打卡点完成）。进入小程序点击 GO 后实时检测。</div>
       <div class="cfg-item">
         <div class="cfg-info">
           <div class="cfg-label">手动触发校验提交</div>
@@ -1497,16 +1493,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
           <div class="cfg-desc">轻微随机速度波动与横向偏移，轨迹更自然</div>
         </div>
         <button id="swJitter" class="switch on" type="button"></button>
-      </div>
-      <div class="cfg-item">
-        <div class="cfg-info">
-          <div class="cfg-label">速度显示单位</div>
-          <div class="cfg-desc">切换主界面预设与滑块单位</div>
-        </div>
-        <div class="seg-group">
-          <button id="segUnitPace" class="seg-btn active" type="button">配速</button>
-          <button id="segUnitMs" class="seg-btn" type="button">m/s</button>
-        </div>
       </div>
     </div>
 
@@ -2435,23 +2421,22 @@ svg.leaflet-image-layer.leaflet-interactive path {
   })();
 
   // =========================================================================
-  // Module 4: CheckpointSync — Real-time sync of QUST telemetry, checkpoints & auto-submit
+  // Module 4: CheckpointSync — Real-time sync of QUST telemetry, checkpoints, auto-pace & auto-submit
   // =========================================================================
   var autoSubmitTriggered = false;
+  var autoExtending = false;
+  var lastPaceAdjustAt = 0;
 
   function evaluateRunValidity(d) {
     var lcNum = Number(d && d.lc) || 0;
     var sdNum = Number(d && d.sd) || 0;
     var items = (d && Array.isArray(d.items)) ? d.items : [];
-    var allChecked = items.length === 0 || !!(d && d.runDakaFinish);
-    if (!allChecked && items.length > 0) {
-      allChecked = true;
-      for (var i = 0; i < items.length; i++) {
-        if (items[i].status !== 'checked') { allChecked = false; break; }
-      }
+    var checkedCount = 0;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].status === 'checked') checkedCount++;
     }
+    var cpOk = items.length === 0 || !!(d && d.runDakaFinish) || checkedCount >= items.length;
     var distOk = lcNum >= state.targetKm;
-    var cpOk = !state.requireAllCheckpoints || allChecked;
     var paceOk = sdNum >= state.minPaceMin && sdNum <= state.maxPaceMin;
     var isRunning = Number(d && d.startNum || 0) === 1;
     return {
@@ -2460,14 +2445,165 @@ svg.leaflet-image-layer.leaflet-interactive path {
       distOk: distOk,
       cpOk: cpOk,
       paceOk: paceOk,
+      checkedCount: checkedCount,
+      totalCpCount: items.length,
       lcNum: lcNum,
       sdNum: sdNum
     };
   }
 
+  function adjustAutoPace(d) {
+    if (!state.autoRunActive || state.mode !== 'running') return;
+    if (!d || !d.ok || Number(d.startNum || 0) !== 1) return;
+    var now = Date.now();
+    if (now - lastPaceAdjustAt < 2500) return;
+
+    var sd = Number(d.sd) || 0;
+    var lc = Number(d.lc) || 0;
+    var safeMin = state.minPaceMin + 0.35;
+    var safeMax = Math.max(safeMin + 0.5, state.maxPaceMin - 0.5);
+    var maxSafeSpd = Math.max(1.2, Math.min(8.0, 1000 / (safeMin * 60)));
+    var minSafeSpd = Math.max(1.0, Math.min(7.5, 1000 / (safeMax * 60)));
+    var nextSpd = state.speedMs;
+    var reason = '';
+
+    if (sd <= 0 || lc < 0.05) {
+      if (state.speedMs > maxSafeSpd) {
+        nextSpd = Number(maxSafeSpd.toFixed(1));
+        reason = '初始限速至 ' + nextSpd + 'm/s';
+      } else if (state.speedMs < minSafeSpd) {
+        nextSpd = Number(minSafeSpd.toFixed(1));
+        reason = '初始提速至 ' + nextSpd + 'm/s';
+      }
+    } else if (sd < state.minPaceMin) {
+      nextSpd = Number(Math.max(1.2, Math.min(minSafeSpd, 1.5)).toFixed(1));
+      reason = '配速偏快(' + sd.toFixed(2) + '分)，降速至 ' + nextSpd + 'm/s';
+    } else if (sd < safeMin) {
+      nextSpd = Number(Math.max(1.5, Math.min(maxSafeSpd * 0.85, 1000 / ((state.minPaceMin + 1.2) * 60))).toFixed(1));
+      reason = '配速接近上限，稳速至 ' + nextSpd + 'm/s';
+    } else if (sd > state.maxPaceMin) {
+      nextSpd = Number(Math.min(7.5, Math.max(maxSafeSpd, 5.5)).toFixed(1));
+      reason = '配速偏慢(' + sd.toFixed(2) + '分)，提速至 ' + nextSpd + 'm/s';
+    } else if (sd > safeMax) {
+      nextSpd = Number(Math.min(6.5, Math.max(minSafeSpd * 1.25, 1000 / ((state.maxPaceMin - 1.5) * 60))).toFixed(1));
+      reason = '配速偏慢，提速至 ' + nextSpd + 'm/s';
+    }
+
+    nextSpd = Math.max(1.0, Math.min(8.0, nextSpd));
+    if (Math.abs(nextSpd - state.speedMs) >= 0.2) {
+      lastPaceAdjustAt = now;
+      state.speedMs = nextSpd;
+      if (reason) state.lastMsg = '自动控速：' + reason;
+      publishState(true);
+    }
+  }
+
+  async function buildCampusRoadLoop(items, startPos, uncheckedOnly) {
+    var waypoints = [];
+    if (uncheckedOnly) {
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].status !== 'checked') {
+          waypoints.push({ lat: items[i].lat, lng: items[i].lng, name: items[i].name });
+        }
+      }
+    }
+    var isFarmingLoop = false;
+    if (waypoints.length === 0) {
+      isFarmingLoop = true;
+      if (items.length >= 2) {
+        var nearestIdx = Coord.findNearestIndex(items, startPos);
+        for (var k = 1; k <= items.length; k++) {
+          var cp = items[(nearestIdx + k) % items.length];
+          waypoints.push({ lat: cp.lat, lng: cp.lng, name: cp.name });
+        }
+        waypoints.push({ lat: items[nearestIdx].lat, lng: items[nearestIdx].lng, name: items[nearestIdx].name });
+      } else if (items.length === 1) {
+        var c0 = items[0];
+        waypoints.push(Coord.advance(c0.lat, c0.lng, 0, 55));
+        waypoints.push(Coord.advance(c0.lat, c0.lng, 120, 55));
+        waypoints.push(Coord.advance(c0.lat, c0.lng, 240, 55));
+        waypoints.push({ lat: c0.lat, lng: c0.lng });
+      }
+    }
+
+    var allPts = [{ lat: startPos.lat, lng: startPos.lng }];
+    var targets = [];
+    var totalDist = 0;
+    var anchor = startPos;
+    var lastSrc = 'road';
+    for (var j = 0; j < waypoints.length; j++) {
+      var dst = waypoints[j];
+      if (Coord.haversine(anchor.lat, anchor.lng, dst.lat, dst.lng) < 3.0) continue;
+      var seg = await RoadRouter.planRoute([anchor, dst], false);
+      var segPts = seg.points.length > 1 ? seg.points.slice(1) : seg.points;
+      for (var m = 0; m < segPts.length; m++) {
+        allPts.push(segPts[m]);
+      }
+      totalDist += seg.distanceM;
+      lastSrc = seg.source;
+      targets.push({
+        lat: dst.lat,
+        lng: dst.lng,
+        endIdx: allPts.length - 1,
+        source: seg.source,
+        distanceM: Math.round(seg.distanceM),
+        straight: false
+      });
+      anchor = dst;
+    }
+    return { points: allPts, targets: targets, distanceM: totalDist, source: lastSrc, isFarmingLoop: isFarmingLoop };
+  }
+
+  async function extendAutoRunRoute(myGen) {
+    if (autoExtending || !state.autoRunActive || myGen !== generation) return false;
+    autoExtending = true;
+    try {
+      var cpData = CheckpointSync.getLatest();
+      var items = (cpData && Array.isArray(cpData.items)) ? cpData.items : [];
+      if (items.length === 0) {
+        autoExtending = false;
+        return false;
+      }
+      var vc = evaluateRunValidity(cpData);
+      if (vc.isValid && state.autoSubmitEnabled) {
+        autoExtending = false;
+        return false;
+      }
+      state.lastMsg = vc.cpOk ? '打卡完成，沿校内打卡点继续补刷距离...' : '沿道路规划下一打卡点路线...';
+      await publishState(true);
+
+      var built = await buildCampusRoadLoop(items, state.currentPos, !vc.cpOk);
+      if (myGen !== generation || !state.autoRunActive || built.points.length < 2) {
+        autoExtending = false;
+        return false;
+      }
+      state.baseRoutePoints = built.points;
+      state.routePoints = built.points.slice();
+      state.routeIndex = 1;
+      state.targets = built.targets;
+      state.totalDistanceM = Coord.polylineLength(state.routePoints);
+      state.lastSource = built.source;
+      state.mode = 'running';
+      state.autoRunPhase = built.isFarmingLoop ? 'farming' : 'punching';
+      state.lastMsg = built.isFarmingLoop
+        ? ('校内补刷距离中 (' + Math.round(state.totalDistanceM) + 'm/轮)')
+        : ('自动沿路打卡中 (' + built.targets.length + '点 · ' + Math.round(state.totalDistanceM) + 'm)');
+      await publishState(true);
+      lastTickTs = Date.now();
+      scheduleTick(myGen, TICK_MS);
+      autoExtending = false;
+      return true;
+    } catch (e) {
+      autoExtending = false;
+      return false;
+    }
+  }
+
   async function executeAutoSubmit(reasonLabel) {
     generation++;
     stopLoop();
+    state.autoRunActive = false;
+    state.autoRunPhase = '';
     state.mode = 'idle';
     state.currentSpeedMs = 0;
     state.lastMsg = reasonLabel || '成绩已达标，正在自动校验提交...';
@@ -2567,6 +2703,10 @@ svg.leaflet-image-layer.leaflet-interactive path {
             } catch (e) {}
           }
 
+          if (state.autoRunActive && parsed.validCheck.isRunning && !parsed.validCheck.isValid) {
+            adjustAutoPace(parsed);
+          }
+
           if (state.autoSubmitEnabled && parsed.validCheck.isValid && !autoSubmitTriggered && !parsed.btnLoading) {
             autoSubmitTriggered = true;
             busy = false;
@@ -2596,11 +2736,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
     bearingDeg: 0,
     jitterEnabled: true,
     loopEnabled: false,
+    autoRunActive: false,
+    autoRunPhase: '',
     autoSubmitEnabled: false,
     targetKm: 2.0,
     minPaceMin: 3.0,
     maxPaceMin: 10.0,
-    requireAllCheckpoints: true,
     baseRoutePoints: [],
     routePoints: [],
     routeIndex: 0,
@@ -2634,7 +2775,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
         targetKm: state.targetKm,
         minPaceMin: state.minPaceMin,
         maxPaceMin: state.maxPaceMin,
-        requireAllCheckpoints: state.requireAllCheckpoints,
         lastPos: state.currentPos
       });
     } catch (e) {}
@@ -2665,11 +2805,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
       bearingDeg: state.bearingDeg,
       jitterEnabled: state.jitterEnabled,
       loopEnabled: state.loopEnabled,
+      autoRunActive: state.autoRunActive,
+      autoRunPhase: state.autoRunPhase,
       autoSubmitEnabled: state.autoSubmitEnabled,
       targetKm: state.targetKm,
       minPaceMin: state.minPaceMin,
       maxPaceMin: state.maxPaceMin,
-      requireAllCheckpoints: state.requireAllCheckpoints,
       lapCount: state.lapCount,
       routePoints: state.routePoints,
       routeIndex: state.routeIndex,
@@ -2915,6 +3056,10 @@ svg.leaflet-image-layer.leaflet-interactive path {
 
     if (state.routeIndex >= state.routePoints.length) {
       await LocationBridge.push(outLat, outLng, Math.max(0.2, state.currentSpeedMs), brg, state.mockEnabled);
+      if (state.autoRunActive) {
+        var extended = await extendAutoRunRoute(myGen);
+        if (extended) return;
+      }
       if (state.loopEnabled && state.routePoints.length >= 3) {
         state.lapCount++;
         state.routeIndex = 1;
@@ -3012,6 +3157,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
     await ensureStartPos();
     var myGen = ++generation;
     stopLoop();
+    state.autoRunActive = false;
+    state.autoRunPhase = '';
     state.mode = 'planning';
     state.mockEnabled = true;
     state.lapCount = 0;
@@ -3165,6 +3312,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
   wad.message.handle('run:clear', async function () {
     generation++;
     stopLoop();
+    state.autoRunActive = false;
+    state.autoRunPhase = '';
     state.mode = 'idle';
     state.currentSpeedMs = 0;
     state.baseRoutePoints = [];
@@ -3188,6 +3337,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
     if (!data || typeof data.lat !== 'number' || typeof data.lng !== 'number') return { ok: false };
     generation++;
     stopLoop();
+    state.autoRunActive = false;
+    state.autoRunPhase = '';
     state.mode = 'idle';
     state.mockEnabled = true;
     state.currentPos = { lat: data.lat, lng: data.lng };
@@ -3233,7 +3384,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
 
   wad.message.handle('cfg:speed', async function (data) {
     var v = Number(data && data.speedMs);
-    if (!isFinite(v) || v < 0.3 || v > 15) return { ok: false };
+    if (!isFinite(v) || v < 1.0 || v > 8.0) return { ok: false };
     state.speedMs = Number(v.toFixed(2));
     await saveCfg();
     await publishState(true);
@@ -3273,12 +3424,84 @@ svg.leaflet-image-layer.leaflet-interactive path {
     if (typeof data.maxPaceMin === 'number' && isFinite(data.maxPaceMin) && data.maxPaceMin >= 2.0 && data.maxPaceMin <= 25) {
       state.maxPaceMin = Number(data.maxPaceMin.toFixed(1));
     }
-    if (typeof data.requireAllCheckpoints === 'boolean') {
-      state.requireAllCheckpoints = data.requireAllCheckpoints;
-    }
     await saveCfg();
     await publishState(true);
     await CheckpointSync.sync(true);
+    return { ok: true };
+  });
+
+  wad.message.handle('run:autoStart', async function () {
+    await ensureStartPos();
+    var cpData = await CheckpointSync.sync(true);
+    var items = (cpData && Array.isArray(cpData.items)) ? cpData.items : [];
+    if (items.length === 0) {
+      return { ok: false, error: '未检测到打卡点，请先进入小程序跑步页' };
+    }
+    var myGen = ++generation;
+    stopLoop();
+    autoSubmitTriggered = false;
+    state.autoRunActive = true;
+    state.autoRunPhase = 'planning';
+    state.mode = 'planning';
+    state.mockEnabled = true;
+    state.lapCount = 0;
+    state.lastMsg = '正在沿校内打卡点规划路线...';
+
+    var safeMin = state.minPaceMin + 0.35;
+    var safeMax = Math.max(safeMin + 0.5, state.maxPaceMin - 0.5);
+    var maxSafeSpd = Math.max(1.2, Math.min(8.0, 1000 / (safeMin * 60)));
+    var minSafeSpd = Math.max(1.0, Math.min(7.5, 1000 / (safeMax * 60)));
+    if (state.speedMs > maxSafeSpd) state.speedMs = Number(maxSafeSpd.toFixed(1));
+    if (state.speedMs < minSafeSpd) state.speedMs = Number(minSafeSpd.toFixed(1));
+    await publishState(true);
+
+    var vc = evaluateRunValidity(cpData);
+    var built = await buildCampusRoadLoop(items, state.currentPos, !vc.cpOk);
+    if (myGen !== generation || !state.autoRunActive) return { ok: false, cancelled: true };
+    if (built.points.length < 2) {
+      state.autoRunActive = false;
+      state.mode = 'idle';
+      state.lastMsg = '路线规划失败';
+      await publishState(true);
+      return { ok: false, error: '无法规划打卡点路线' };
+    }
+
+    state.baseRoutePoints = built.points;
+    state.routePoints = built.points.slice();
+    state.routeIndex = 1;
+    state.targets = built.targets;
+    state.loopAnchorPts = [];
+    state.totalDistanceM = Coord.polylineLength(state.routePoints);
+    state.walkedDistanceM = 0;
+    state.trail = [{ lat: state.currentPos.lat, lng: state.currentPos.lng }];
+    state.lastSource = built.source;
+    state.mode = 'running';
+    state.autoRunPhase = built.isFarmingLoop ? 'farming' : 'punching';
+    state.lastMsg = built.isFarmingLoop
+      ? ('自动补刷距离中 (' + Math.round(state.totalDistanceM) + 'm/轮)')
+      : ('自动沿路打卡中 (' + built.targets.length + '点 · ' + Math.round(state.totalDistanceM) + 'm)');
+
+    await LocationBridge.push(state.currentPos.lat, state.currentPos.lng, state.speedMs, state.bearingDeg, true);
+    logicSynced = true;
+    await saveCfg();
+    await publishState(true);
+    lastTickTs = Date.now();
+    scheduleTick(myGen, TICK_MS);
+    return { ok: true, distanceM: Math.round(state.totalDistanceM), count: built.targets.length };
+  });
+
+  wad.message.handle('run:autoStop', async function () {
+    generation++;
+    stopLoop();
+    state.autoRunActive = false;
+    state.autoRunPhase = '';
+    state.mode = 'idle';
+    state.currentSpeedMs = 0;
+    state.lastMsg = '已停止自动校园跑';
+    if (state.currentPos) {
+      await LocationBridge.push(state.currentPos.lat, state.currentPos.lng, 0, state.bearingDeg, state.mockEnabled);
+    }
+    await publishState(true);
     return { ok: true };
   });
 
@@ -3310,7 +3533,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   try {
     var saved = await wad.localStorage.get(CFG_KEY);
     if (saved && typeof saved === 'object') {
-      if (typeof saved.speedMs === 'number' && saved.speedMs >= 0.3 && saved.speedMs <= 15) {
+      if (typeof saved.speedMs === 'number' && saved.speedMs >= 1.0 && saved.speedMs <= 8.0) {
         state.speedMs = saved.speedMs;
       }
       if (typeof saved.jitterEnabled === 'boolean') state.jitterEnabled = saved.jitterEnabled;
@@ -3319,7 +3542,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
       if (typeof saved.targetKm === 'number' && saved.targetKm >= 0.1 && saved.targetKm <= 20) state.targetKm = saved.targetKm;
       if (typeof saved.minPaceMin === 'number' && saved.minPaceMin >= 1 && saved.minPaceMin <= 15) state.minPaceMin = saved.minPaceMin;
       if (typeof saved.maxPaceMin === 'number' && saved.maxPaceMin >= 2 && saved.maxPaceMin <= 25) state.maxPaceMin = saved.maxPaceMin;
-      if (typeof saved.requireAllCheckpoints === 'boolean') state.requireAllCheckpoints = saved.requireAllCheckpoints;
       if (saved.lastPos && typeof saved.lastPos.lat === 'number' && typeof saved.lastPos.lng === 'number') {
         state.currentPos = saved.lastPos;
       }
@@ -3366,23 +3588,16 @@ svg.leaflet-image-layer.leaflet-interactive path {
 <!-- 5. Panel WebView UI -->
 <script>
 (function () {
-  var UNIT_KEY = '__qust_run_speed_unit__';
   var map = null;
   var activeTileLayer = null;
   var tileModeIdx = 0;
   var tapMode = 'menu';
-  var speedUnit = 'pace';
-  var currentSpeedMs = 2.78;
+  var currentSpeedMs = 2.8;
   var pickedLatLng = null;
   var centeredOnce = false;
   var latestSnap = null;
   var latestCpData = null;
   var toastTimer = null;
-
-  try {
-    var savedUnit = window.localStorage && window.localStorage.getItem(UNIT_KEY);
-    if (savedUnit === 'ms' || savedUnit === 'pace') speedUnit = savedUnit;
-  } catch (e) {}
 
   var posMarker = null;
   var pickMarker = null;
@@ -3416,13 +3631,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     }
   ];
 
-  var PACE_PRESETS = [
-    { label: '慢走', sub: "10'00\"", speedMs: 1000 / 600 },
-    { label: '慢跑', sub: "6'00\"", speedMs: 1000 / 360 },
-    { label: '正常跑', sub: "5'00\"", speedMs: 1000 / 300 },
-    { label: '快跑', sub: "4'00\"", speedMs: 1000 / 240 }
-  ];
-  var MS_PRESETS = [
+  var SPEED_PRESETS = [
     { label: '慢走', sub: '1.2 m/s', speedMs: 1.2 },
     { label: '慢跑', sub: '2.8 m/s', speedMs: 2.8 },
     { label: '正常跑', sub: '3.5 m/s', speedMs: 3.5 },
@@ -3453,6 +3662,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var elBtnTeleport = document.getElementById('btnTeleport');
   var elSpeedSlider = document.getElementById('speedSlider');
   var elSpeedLabel = document.getElementById('speedLabel');
+  var elBtnAutoRun = document.getElementById('btnAutoRun');
   var elBtnPauseResume = document.getElementById('btnPauseResume');
   var elBtnUndo = document.getElementById('btnUndo');
   var elBtnClear = document.getElementById('btnClear');
@@ -3460,13 +3670,10 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var elInpTargetKm = document.getElementById('inpTargetKm');
   var elInpMinPace = document.getElementById('inpMinPace');
   var elInpMaxPace = document.getElementById('inpMaxPace');
-  var elSwReqCp = document.getElementById('swReqCp');
   var elAutoSubmitStatus = document.getElementById('autoSubmitStatus');
   var elBtnSubmitNow = document.getElementById('btnSubmitNow');
   var elSwLoop = document.getElementById('swLoop');
   var elSwJitter = document.getElementById('swJitter');
-  var elSegUnitPace = document.getElementById('segUnitPace');
-  var elSegUnitMs = document.getElementById('segUnitMs');
   var elSegTileTx = document.getElementById('segTileTx');
   var elSegTileGd = document.getElementById('segTileGd');
   var elToast = document.getElementById('mapToast');
@@ -3521,32 +3728,21 @@ svg.leaflet-image-layer.leaflet-interactive path {
   }
 
   function updateSpeedUI(spd) {
-    currentSpeedMs = spd;
-    var presets = speedUnit === 'pace' ? PACE_PRESETS : MS_PRESETS;
+    var clamped = Math.max(1.0, Math.min(8.0, Number(spd) || 2.8));
+    currentSpeedMs = clamped;
     for (var i = 0; i < spdPills.length; i++) {
-      var pr = presets[i];
+      var pr = SPEED_PRESETS[i];
       spdPills[i].innerHTML = pr.label + '<span>' + pr.sub + '</span>';
-      if (Math.abs(pr.speedMs - spd) < 0.08) spdPills[i].classList.add('active');
+      if (Math.abs(pr.speedMs - clamped) < 0.08) spdPills[i].classList.add('active');
       else spdPills[i].classList.remove('active');
     }
-
-    elSegUnitPace.className = 'seg-btn' + (speedUnit === 'pace' ? ' active' : '');
-    elSegUnitMs.className = 'seg-btn' + (speedUnit === 'ms' ? ' active' : '');
-
-    if (speedUnit === 'pace') {
-      var secPerKm = Math.max(180, Math.min(900, Math.round(1000 / Math.max(0.5, spd) / 10) * 10));
-      elSpeedSlider.min = '180';
-      elSpeedSlider.max = '900';
-      elSpeedSlider.step = '10';
-      elSpeedSlider.value = String(secPerKm);
-      elSpeedLabel.textContent = formatPace(spd) + '/km · ' + spd.toFixed(1) + 'm/s';
-    } else {
-      elSpeedSlider.min = '0.5';
-      elSpeedSlider.max = '8.0';
-      elSpeedSlider.step = '0.1';
-      elSpeedSlider.value = String(Math.max(0.5, Math.min(8.0, Number(spd.toFixed(1)))));
-      elSpeedLabel.textContent = spd.toFixed(1) + ' m/s · ' + formatPace(spd);
+    elSpeedSlider.min = '1.0';
+    elSpeedSlider.max = '8.0';
+    elSpeedSlider.step = '0.1';
+    if (document.activeElement !== elSpeedSlider) {
+      elSpeedSlider.value = clamped.toFixed(1);
     }
+    elSpeedLabel.textContent = clamped.toFixed(1) + ' m/s · ' + formatPace(clamped) + '/km';
   }
 
   function clearPick() {
@@ -3621,12 +3817,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
     } else if (vc && vc.isRunning) {
       var stParts = [
         (vc.distOk ? '✓' : '○') + ' 距离 ' + lcText + 'km',
-        (vc.cpOk ? '✓' : '○') + ' 打卡',
+        (vc.cpOk ? '✓' : '○') + ' 打卡 ' + vc.checkedCount + '/' + vc.totalCpCount,
         (vc.paceOk ? '✓' : '○') + ' 配速 ' + sdText
       ];
       elAutoSubmitStatus.textContent = (vc.isValid ? '已全部达标！' : '跑步检测中：') + stParts.join(' · ');
     } else {
-      elAutoSubmitStatus.textContent = '当前未在跑步中（startNum=' + (cpData.startNum || 0) + '），开始跑步后实时检测。';
+      elAutoSubmitStatus.textContent = '打卡点自动按小程序下发数量检测（当前 ' + items.length + ' 个），开始跑步后实时监测。';
     }
 
     // Update top checkpoint bar
@@ -3788,12 +3984,13 @@ svg.leaflet-image-layer.leaflet-interactive path {
     elBtnPauseResume.disabled = !isActive;
     elBtnPauseResume.textContent = s.mode === 'paused' ? '继续' : '暂停';
     elBtnPauseResume.className = 'ctrl-btn ' + (s.mode === 'paused' ? 'c-primary' : 'c-warn');
+    elBtnAutoRun.textContent = s.autoRunActive ? '停自动' : '自动跑';
+    elBtnAutoRun.className = 'ctrl-btn c-auto' + (s.autoRunActive ? ' active' : '');
     elBtnUndo.disabled = !hasTargets;
     elBtnClear.disabled = !hasTargets && !isActive && s.mode !== 'planning';
     elSwLoop.className = 'switch' + (s.loopEnabled ? ' on' : '');
     elSwJitter.className = 'switch' + (s.jitterEnabled ? ' on' : '');
     elSwAutoSubmit.className = 'switch' + (s.autoSubmitEnabled ? ' on' : '');
-    elSwReqCp.className = 'switch' + (s.requireAllCheckpoints !== false ? ' on' : '');
     if (document.activeElement !== elInpTargetKm && typeof s.targetKm === 'number') {
       elInpTargetKm.value = String(s.targetKm);
     }
@@ -3953,47 +4150,39 @@ svg.leaflet-image-layer.leaflet-interactive path {
     showToast('已瞬移至目标点');
   };
 
-  function setSpeedUnit(unit) {
-    speedUnit = unit === 'ms' ? 'ms' : 'pace';
-    try { window.localStorage && window.localStorage.setItem(UNIT_KEY, speedUnit); } catch (e) {}
-    updateSpeedUI(currentSpeedMs);
-    showToast(speedUnit === 'pace' ? '已切换：配速 (几分/公里)' : '已切换：速度 (米/秒)');
-  }
-  elSegUnitPace.onclick = function () { setSpeedUnit('pace'); };
-  elSegUnitMs.onclick = function () { setSpeedUnit('ms'); };
-  elSpeedLabel.onclick = function () { setSpeedUnit(speedUnit === 'pace' ? 'ms' : 'pace'); };
-
   for (var i = 0; i < spdPills.length; i++) {
     spdPills[i].onclick = function () {
       var idx = Number(this.getAttribute('data-idx'));
-      var presets = speedUnit === 'pace' ? PACE_PRESETS : MS_PRESETS;
-      var v = presets[idx].speedMs;
+      var v = SPEED_PRESETS[idx].speedMs;
       updateSpeedUI(v);
       wad.message.callBackground('cfg:speed', { speedMs: v });
     };
   }
 
-  function sliderToSpeedMs() {
-    var raw = Number(elSpeedSlider.value);
-    if (speedUnit === 'pace') {
-      return Number((1000 / Math.max(180, raw)).toFixed(2));
-    }
-    return raw;
-  }
-
   elSpeedSlider.oninput = function () {
-    var spd = sliderToSpeedMs();
+    var spd = Math.max(1.0, Math.min(8.0, Number(elSpeedSlider.value) || 2.8));
     currentSpeedMs = spd;
-    if (speedUnit === 'pace') {
-      elSpeedLabel.textContent = formatPace(spd) + '/km · ' + spd.toFixed(1) + 'm/s';
-    } else {
-      elSpeedLabel.textContent = spd.toFixed(1) + ' m/s · ' + formatPace(spd);
-    }
+    elSpeedLabel.textContent = spd.toFixed(1) + ' m/s · ' + formatPace(spd) + '/km';
   };
   elSpeedSlider.onchange = function () {
-    var spd = sliderToSpeedMs();
+    var spd = Math.max(1.0, Math.min(8.0, Number(elSpeedSlider.value) || 2.8));
     updateSpeedUI(spd);
     wad.message.callBackground('cfg:speed', { speedMs: spd });
+  };
+
+  elBtnAutoRun.onclick = async function () {
+    if (latestSnap && latestSnap.autoRunActive) {
+      await wad.message.callBackground('run:autoStop', {});
+      showToast('已停止自动校园跑');
+      return;
+    }
+    showToast('正在按打卡点规划校内路线...');
+    var r = await wad.message.callBackground('run:autoStart', {});
+    if (r && r.ok) {
+      showToast('已开启自动校园跑 · ' + formatDist(r.distanceM));
+    } else {
+      showToast((r && r.error) || '开启自动跑失败');
+    }
   };
 
   elBtnPauseResume.onclick = function () {
@@ -4030,10 +4219,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
     var next = !(latestSnap && latestSnap.autoSubmitEnabled);
     pushAutoSubmitCfg({ autoSubmitEnabled: next });
     showToast(next ? '已开启：成绩达标后自动校验并提交' : '已关闭自动提交');
-  };
-  elSwReqCp.onclick = function () {
-    var next = !(latestSnap && latestSnap.requireAllCheckpoints !== false);
-    pushAutoSubmitCfg({ requireAllCheckpoints: next });
   };
   elInpTargetKm.onchange = function () {
     var v = Number(elInpTargetKm.value);
