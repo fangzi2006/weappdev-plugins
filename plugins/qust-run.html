@@ -8,8 +8,8 @@
 {
   "package": "qust-run",
   "name": "青科校园跑",
-  "version": "1.3.0",
-  "versionCode": 130,
+  "version": "1.3.1",
+  "versionCode": 131,
   "author": "fangzi2006",
   "description": "青科校园跑特供版（爱体育/爱跑步Run）：一键自动开始并逐点验证打卡、可设有效打卡点数(默认3个)、校内闭环补距控速、服务端确认有效后自动提交",
   "appIds": ["wxfdec4683ede4b687"],
@@ -1442,9 +1442,16 @@ svg.leaflet-image-layer.leaflet-interactive path {
       <div class="cfg-item">
         <div class="cfg-info">
           <div class="cfg-label">达标后自动提交成绩</div>
-          <div class="cfg-desc">自动检测小程序打卡完成且距离/配速达标，经服务端确认有效后自动提交</div>
+          <div class="cfg-desc">默认开启；打卡/距离/配速达标并经服务端确认有效后自动提交</div>
         </div>
-        <button id="swAutoSubmit" class="switch" type="button"></button>
+        <button id="swAutoSubmit" class="switch on" type="button"></button>
+      </div>
+      <div class="cfg-item">
+        <div class="cfg-info">
+          <div class="cfg-label">自动控速（防配速违规）</div>
+          <div class="cfg-desc">自动跑期间若平均配速偏离有效区间则自动调速并提示；关闭后完全按滑块速度跑</div>
+        </div>
+        <button id="swAutoPace" class="switch on" type="button"></button>
       </div>
       <div class="cfg-item">
         <div class="cfg-info">
@@ -2509,6 +2516,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var autoSubmitTriggered = false;
   var autoExtending = false;
   var lastPaceAdjustAt = 0;
+  var manualSpeedAt = 0;
 
   function evaluateRunValidity(d) {
     var lcNum = Number(d && d.lc) || 0;
@@ -2538,47 +2546,46 @@ svg.leaflet-image-layer.leaflet-interactive path {
   }
 
   function adjustAutoPace(d) {
-    if (!state.autoRunActive || state.mode !== 'running') return;
+    if (!state.autoRunActive || !state.autoPaceEnabled || state.mode !== 'running') return;
     if (!d || !d.ok || Number(d.startNum || 0) !== 1) return;
     var now = Date.now();
-    if (now - lastPaceAdjustAt < 2500) return;
+    if (now - lastPaceAdjustAt < 3000) return;
 
     var sd = Number(d.sd) || 0;
     var lc = Number(d.lc) || 0;
-    var safeMin = state.minPaceMin + 0.35;
-    var safeMax = Math.max(safeMin + 0.5, state.maxPaceMin - 0.5);
+    if (sd <= 0 || lc < 0.05) return;
+
+    var safeMin = state.minPaceMin + 0.25;
+    var safeMax = Math.max(safeMin + 0.5, state.maxPaceMin - 0.4);
     var maxSafeSpd = Math.max(1.2, Math.min(8.0, 1000 / (safeMin * 60)));
     var minSafeSpd = Math.max(1.0, Math.min(7.5, 1000 / (safeMax * 60)));
-    var nextSpd = state.speedMs;
-    var reason = '';
+    var inHardViolation = (sd < state.minPaceMin) || (sd > state.maxPaceMin);
+    // Give manual slider changes a 10s grace window unless average pace already violated the hard limit
+    if (!inHardViolation && (now - manualSpeedAt < 10000)) return;
 
-    if (sd <= 0 || lc < 0.05) {
-      if (state.speedMs > maxSafeSpd) {
-        nextSpd = Number(maxSafeSpd.toFixed(1));
-        reason = '初始限速至 ' + nextSpd + 'm/s';
-      } else if (state.speedMs < minSafeSpd) {
-        nextSpd = Number(minSafeSpd.toFixed(1));
-        reason = '初始提速至 ' + nextSpd + 'm/s';
-      }
-    } else if (sd < state.minPaceMin) {
+    var nextSpd = state.speedMs;
+    var note = '';
+
+    if (sd < state.minPaceMin) {
       nextSpd = Number(Math.max(1.2, Math.min(minSafeSpd, 1.5)).toFixed(1));
-      reason = '配速偏快(' + sd.toFixed(2) + '分)，降速至 ' + nextSpd + 'm/s';
-    } else if (sd < safeMin) {
-      nextSpd = Number(Math.max(1.5, Math.min(maxSafeSpd * 0.85, 1000 / ((state.minPaceMin + 1.2) * 60))).toFixed(1));
-      reason = '配速接近上限，稳速至 ' + nextSpd + 'm/s';
+      note = '平均配速 ' + sd.toFixed(2) + '分/km 过快（限≥' + state.minPaceMin + '分），已自动降至 ' + nextSpd + 'm/s 拉回';
+    } else if (sd < safeMin && state.speedMs > maxSafeSpd + 0.2) {
+      nextSpd = Number(maxSafeSpd.toFixed(1));
+      note = '平均配速 ' + sd.toFixed(2) + '分/km 接近上限，已自动稳速至 ' + nextSpd + 'm/s';
     } else if (sd > state.maxPaceMin) {
       nextSpd = Number(Math.min(7.5, Math.max(maxSafeSpd, 5.5)).toFixed(1));
-      reason = '配速偏慢(' + sd.toFixed(2) + '分)，提速至 ' + nextSpd + 'm/s';
-    } else if (sd > safeMax) {
-      nextSpd = Number(Math.min(6.5, Math.max(minSafeSpd * 1.25, 1000 / ((state.maxPaceMin - 1.5) * 60))).toFixed(1));
-      reason = '配速偏慢，提速至 ' + nextSpd + 'm/s';
+      note = '平均配速 ' + sd.toFixed(2) + '分/km 过慢（限≤' + state.maxPaceMin + '分），已自动提速至 ' + nextSpd + 'm/s';
+    } else if (sd > safeMax && state.speedMs < minSafeSpd - 0.2) {
+      nextSpd = Number(minSafeSpd.toFixed(1));
+      note = '平均配速 ' + sd.toFixed(2) + '分/km 接近下限，已自动提速至 ' + nextSpd + 'm/s';
     }
 
     nextSpd = Math.max(1.0, Math.min(8.0, nextSpd));
-    if (Math.abs(nextSpd - state.speedMs) >= 0.2) {
+    if (note && Math.abs(nextSpd - state.speedMs) >= 0.2) {
       lastPaceAdjustAt = now;
       state.speedMs = nextSpd;
-      if (reason) state.lastMsg = '自动控速：' + reason;
+      state.lastMsg = note;
+      state.paceNotice = { msg: note, at: now };
       publishState(true);
     }
   }
@@ -2897,11 +2904,14 @@ svg.leaflet-image-layer.leaflet-interactive path {
     loopEnabled: false,
     autoRunActive: false,
     autoRunPhase: '',
-    autoSubmitEnabled: false,
+    autoSubmitEnabled: true,
+    autoSubmitExplicit: false,
+    autoPaceEnabled: true,
     targetCheckpoints: 3,
     targetKm: 2.0,
     minPaceMin: 3.0,
     maxPaceMin: 10.0,
+    paceNotice: null,
     baseRoutePoints: [],
     routePoints: [],
     routeIndex: 0,
@@ -2932,6 +2942,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
         jitterEnabled: state.jitterEnabled,
         loopEnabled: state.loopEnabled,
         autoSubmitEnabled: state.autoSubmitEnabled,
+        autoSubmitExplicit: state.autoSubmitExplicit,
+        autoPaceEnabled: state.autoPaceEnabled,
         targetCheckpoints: state.targetCheckpoints,
         targetKm: state.targetKm,
         minPaceMin: state.minPaceMin,
@@ -2969,10 +2981,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
       autoRunActive: state.autoRunActive,
       autoRunPhase: state.autoRunPhase,
       autoSubmitEnabled: state.autoSubmitEnabled,
+      autoPaceEnabled: state.autoPaceEnabled,
       targetCheckpoints: state.targetCheckpoints,
       targetKm: state.targetKm,
       minPaceMin: state.minPaceMin,
       maxPaceMin: state.maxPaceMin,
+      paceNotice: state.paceNotice,
       lapCount: state.lapCount,
       routePoints: state.routePoints,
       routeIndex: state.routeIndex,
@@ -3548,6 +3562,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     var v = Number(data && data.speedMs);
     if (!isFinite(v) || v < 1.0 || v > 8.0) return { ok: false };
     state.speedMs = Number(v.toFixed(2));
+    manualSpeedAt = Date.now();
     await saveCfg();
     await publishState(true);
     return { ok: true, speedMs: state.speedMs };
@@ -3575,7 +3590,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
     if (!data || typeof data !== 'object') return { ok: false };
     if (typeof data.autoSubmitEnabled === 'boolean') {
       state.autoSubmitEnabled = data.autoSubmitEnabled;
+      state.autoSubmitExplicit = true;
       if (state.autoSubmitEnabled) autoSubmitTriggered = false;
+    }
+    if (typeof data.autoPaceEnabled === 'boolean') {
+      state.autoPaceEnabled = data.autoPaceEnabled;
     }
     if (typeof data.targetCheckpoints === 'number' && isFinite(data.targetCheckpoints) && data.targetCheckpoints >= 1 && data.targetCheckpoints <= 10) {
       state.targetCheckpoints = Math.round(data.targetCheckpoints);
@@ -3656,13 +3675,22 @@ svg.leaflet-image-layer.leaflet-interactive path {
       items = Array.isArray(cpData.items) ? cpData.items : items;
     }
 
-    // 2. Clamp initial speed inside valid pace range
-    var safeMin = state.minPaceMin + 0.35;
-    var safeMax = Math.max(safeMin + 0.5, state.maxPaceMin - 0.5);
-    var maxSafeSpd = Math.max(1.2, Math.min(8.0, 1000 / (safeMin * 60)));
-    var minSafeSpd = Math.max(1.0, Math.min(7.5, 1000 / (safeMax * 60)));
-    if (state.speedMs > maxSafeSpd) state.speedMs = Number(maxSafeSpd.toFixed(1));
-    if (state.speedMs < minSafeSpd) state.speedMs = Number(minSafeSpd.toFixed(1));
+    // 2. Clamp initial speed inside valid pace range only when autoPaceEnabled is ON
+    var initSpeedNote = '';
+    if (state.autoPaceEnabled) {
+      var safeMin = state.minPaceMin + 0.25;
+      var safeMax = Math.max(safeMin + 0.5, state.maxPaceMin - 0.4);
+      var maxSafeSpd = Math.max(1.2, Math.min(8.0, 1000 / (safeMin * 60)));
+      var minSafeSpd = Math.max(1.0, Math.min(7.5, 1000 / (safeMax * 60)));
+      if (state.speedMs > maxSafeSpd) {
+        state.speedMs = Number(maxSafeSpd.toFixed(1));
+        initSpeedNote = '自动控速已将初始速度限至 ' + state.speedMs + 'm/s（防配速过快，可在设置关闭）';
+      } else if (state.speedMs < minSafeSpd) {
+        state.speedMs = Number(minSafeSpd.toFixed(1));
+        initSpeedNote = '自动控速已将初始速度提至 ' + state.speedMs + 'm/s（防配速过慢，可在设置关闭）';
+      }
+      if (initSpeedNote) state.paceNotice = { msg: initSpeedNote, at: Date.now() };
+    }
 
     state.lastMsg = '正在规划前往第 1 个未打卡点...';
     await publishState(true);
@@ -3758,7 +3786,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
       }
       if (typeof saved.jitterEnabled === 'boolean') state.jitterEnabled = saved.jitterEnabled;
       if (typeof saved.loopEnabled === 'boolean') state.loopEnabled = saved.loopEnabled;
-      if (typeof saved.autoSubmitEnabled === 'boolean') state.autoSubmitEnabled = saved.autoSubmitEnabled;
+      if (typeof saved.autoSubmitExplicit === 'boolean' && saved.autoSubmitExplicit && typeof saved.autoSubmitEnabled === 'boolean') {
+        state.autoSubmitEnabled = saved.autoSubmitEnabled;
+        state.autoSubmitExplicit = true;
+      }
+      if (typeof saved.autoPaceEnabled === 'boolean') state.autoPaceEnabled = saved.autoPaceEnabled;
       if (typeof saved.targetCheckpoints === 'number' && saved.targetCheckpoints >= 1 && saved.targetCheckpoints <= 10) state.targetCheckpoints = Math.round(saved.targetCheckpoints);
       if (typeof saved.targetKm === 'number' && saved.targetKm >= 0.1 && saved.targetKm <= 20) state.targetKm = saved.targetKm;
       if (typeof saved.minPaceMin === 'number' && saved.minPaceMin >= 1 && saved.minPaceMin <= 15) state.minPaceMin = saved.minPaceMin;
@@ -3888,6 +3920,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var elBtnUndo = document.getElementById('btnUndo');
   var elBtnClear = document.getElementById('btnClear');
   var elSwAutoSubmit = document.getElementById('swAutoSubmit');
+  var elSwAutoPace = document.getElementById('swAutoPace');
   var elInpTargetCp = document.getElementById('inpTargetCp');
   var elInpTargetKm = document.getElementById('inpTargetKm');
   var elInpMinPace = document.getElementById('inpMinPace');
@@ -3901,6 +3934,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var elToast = document.getElementById('mapToast');
   var spdPills = document.querySelectorAll('.spd-pill');
   var lastAutoSubmitToastAt = 0;
+  var lastPaceNoticeAt = 0;
 
   function escHtml(s) {
     return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -4050,10 +4084,14 @@ svg.leaflet-image-layer.leaflet-interactive path {
 
     // Update top checkpoint bar
     var badgeHtml = '';
-    if (latestSnap && latestSnap.autoSubmitEnabled && vc && vc.isRunning) {
-      badgeHtml = vc.isValid
-        ? '<span class="valid-badge ok">达标</span>'
-        : '<span class="valid-badge wait">自动提交开</span>';
+    if (latestSnap && (latestSnap.autoRunActive || (vc && vc.isRunning))) {
+      if (vc && vc.isValid) {
+        badgeHtml = '<span class="valid-badge ok">已达标</span>';
+      } else if (latestSnap.autoSubmitEnabled) {
+        badgeHtml = '<span class="valid-badge ok">自动提交:开</span>';
+      } else {
+        badgeHtml = '<span class="valid-badge wait">未开自动提交</span>';
+      }
     }
     if (!cpData.ok || items.length === 0) {
       elCpSummary.innerHTML = '未检测到打卡点（请进入小程序跑步页）' + badgeHtml;
@@ -4214,6 +4252,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
     elSwLoop.className = 'switch' + (s.loopEnabled ? ' on' : '');
     elSwJitter.className = 'switch' + (s.jitterEnabled ? ' on' : '');
     elSwAutoSubmit.className = 'switch' + (s.autoSubmitEnabled ? ' on' : '');
+    elSwAutoPace.className = 'switch' + (s.autoPaceEnabled !== false ? ' on' : '');
+    if (s.paceNotice && s.paceNotice.at && s.paceNotice.at > lastPaceNoticeAt) {
+      lastPaceNoticeAt = s.paceNotice.at;
+      showToast(s.paceNotice.msg);
+    }
     if (document.activeElement !== elInpTargetCp && typeof s.targetCheckpoints === 'number') {
       elInpTargetCp.value = String(s.targetCheckpoints);
     }
@@ -4394,6 +4437,14 @@ svg.leaflet-image-layer.leaflet-interactive path {
     var spd = Math.max(1.0, Math.min(8.0, Number(elSpeedSlider.value) || 2.8));
     updateSpeedUI(spd);
     wad.message.callBackground('cfg:speed', { speedMs: spd });
+    if (latestSnap && latestSnap.autoRunActive && latestSnap.autoPaceEnabled !== false) {
+      var paceMin = 1000 / (spd * 60);
+      if (paceMin < (latestSnap.minPaceMin || 3.0)) {
+        showToast('提示：' + spd.toFixed(1) + 'm/s 快于有效配速 ' + (latestSnap.minPaceMin || 3.0) + '分/km，平均配速超限时自动控速将介入（可在设置关闭）');
+      } else if (paceMin > (latestSnap.maxPaceMin || 10.0)) {
+        showToast('提示：' + spd.toFixed(1) + 'm/s 慢于有效配速 ' + (latestSnap.maxPaceMin || 10.0) + '分/km，平均配速偏慢时自动控速将介入');
+      }
+    }
   };
 
   elBtnAutoRun.onclick = async function () {
@@ -4444,7 +4495,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
   elSwAutoSubmit.onclick = function () {
     var next = !(latestSnap && latestSnap.autoSubmitEnabled);
     pushAutoSubmitCfg({ autoSubmitEnabled: next });
-    showToast(next ? '已开启：成绩达标后自动校验并提交' : '已关闭自动提交');
+    showToast(next ? '已开启：成绩达标后自动校验并提交' : '已关闭自动提交（达标后需手动提交）');
+  };
+  elSwAutoPace.onclick = function () {
+    var next = !(latestSnap && latestSnap.autoPaceEnabled !== false);
+    pushAutoSubmitCfg({ autoPaceEnabled: next });
+    showToast(next ? '已开启自动控速：偏离配速区间时自动调速' : '已关闭自动控速：完全按滑块速度跑');
   };
   elInpTargetCp.onchange = function () {
     var v = Math.round(Number(elInpTargetCp.value));
