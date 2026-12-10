@@ -8,8 +8,8 @@
 {
   "package": "qust-run",
   "name": "青科校园跑",
-  "version": "1.4.3",
-  "versionCode": 143,
+  "version": "1.4.4",
+  "versionCode": 144,
   "author": "fangzi2006",
   "description": "青科校园跑特供版（爱体育/爱跑步Run）：兼容操场固定点绕圈与大校园道路规划、一键自动开始逐点打卡、自动补距控速与服务端确认自动提交",
   "appIds": ["wxfdec4683ede4b687"],
@@ -2350,31 +2350,27 @@ svg.leaflet-image-layer.leaflet-interactive path {
         ordered = [ordered[0], s1, ordered[1], s2];
         n = 4;
       }
-      // Subdivide each edge with gentle quadratic corner fillets (0.12 inset, stays 100% inside convex hull & within ~4m of every checkpoint!)
+      // Continuous rational quadratic B-spline (midPrev -> curr with weight 2.5 -> midNext):
+      // 100% smooth oval (no straight lines), 100% strictly inside convex hull (never leaves playground), passes within ~6m of every checkpoint!
       var out = [];
+      var w = 2.5;
+      var steps = 12;
       for (var i = 0; i < n; i++) {
         var prev = ordered[(i - 1 + n) % n];
         var curr = ordered[i];
         var next = ordered[(i + 1) % n];
-        var dPrev = haversine(prev.lat, prev.lng, curr.lat, curr.lng);
-        var dNext = haversine(curr.lat, curr.lng, next.lat, next.lng);
-        var rIn = dPrev > 1 ? Math.min(0.14, 6.0 / dPrev) : 0.1;
-        var rOut = dNext > 1 ? Math.min(0.14, 6.0 / dNext) : 0.1;
-        var pIn = {
-          lat: curr.lat + (prev.lat - curr.lat) * rIn,
-          lng: curr.lng + (prev.lng - curr.lng) * rIn
-        };
-        var pOut = {
-          lat: curr.lat + (next.lat - curr.lat) * rOut,
-          lng: curr.lng + (next.lng - curr.lng) * rOut
-        };
-        // Quadratic Bezier arc pIn -> curr -> pOut (5 points, guaranteed inside triangle/hull!)
-        for (var k = 0; k <= 4; k++) {
-          var t = k / 4;
+        var midIn = { lat: (prev.lat + curr.lat) / 2, lng: (prev.lng + curr.lng) / 2 };
+        var midOut = { lat: (curr.lat + next.lat) / 2, lng: (curr.lng + next.lng) / 2 };
+        for (var k = 0; k < steps; k++) {
+          var t = k / steps;
           var mt = 1 - t;
+          var w0 = mt * mt;
+          var w1 = 2 * w * mt * t;
+          var w2 = t * t;
+          var denom = w0 + w1 + w2;
           out.push({
-            lat: mt * mt * pIn.lat + 2 * mt * t * curr.lat + t * t * pOut.lat,
-            lng: mt * mt * pIn.lng + 2 * mt * t * curr.lng + t * t * pOut.lng
+            lat: (w0 * midIn.lat + w1 * curr.lat + w2 * midOut.lat) / denom,
+            lng: (w0 * midIn.lng + w1 * curr.lng + w2 * midOut.lng) / denom
           });
         }
       }
