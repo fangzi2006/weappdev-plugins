@@ -8,10 +8,10 @@
 {
   "package": "mock-run",
   "name": "虚拟定位跑步",
-  "version": "1.2.0",
-  "versionCode": 120,
+  "version": "1.3.0",
+  "versionCode": 130,
   "author": "fangzi2006",
-  "description": "腾讯地图点击沿道路自动规划跑步路线，支持沿道路/直线追加下一点、实时平滑循环跑、一键清空、配速/速度双单位切换与极速悬浮球显隐",
+  "description": "腾讯地图点击沿道路自动规划跑步路线，支持开机即用虚拟定位、精准墙钟配速、实时平滑循环跑、独立设置页与极速悬浮球显隐",
   "appIds": ["*"],
   "exportable": true
 }
@@ -1026,6 +1026,131 @@ svg.leaflet-image-layer.leaflet-interactive path {
     box-shadow: 0 0 0 4px rgba(245,158,11,0.35);
   }
 
+  .top-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .btn-icon {
+    background: #1e293b;
+    color: #e2e8f0;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 4px 9px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .btn-icon:active { background: #334155; }
+
+  .settings-view {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    background: #0f172a;
+    display: none;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .settings-view.open { display: flex; }
+  .settings-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: #111827;
+    border-bottom: 1px solid #1f2937;
+    flex-shrink: 0;
+  }
+  .settings-title { font-size: 14px; font-weight: 700; color: #f8fafc; }
+  .settings-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .cfg-card {
+    background: #111827;
+    border: 1px solid #1f2937;
+    border-radius: 12px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .cfg-card-title {
+    font-size: 11px;
+    font-weight: 700;
+    color: #60a5fa;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+  }
+  .cfg-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(51,65,85,0.45);
+  }
+  .cfg-item:first-of-type { border-top: none; padding-top: 0; }
+  .cfg-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .cfg-label { font-size: 13px; font-weight: 600; color: #f1f5f9; }
+  .cfg-desc { font-size: 11px; color: #94a3b8; line-height: 1.35; }
+  .switch {
+    position: relative;
+    width: 44px;
+    height: 24px;
+    border-radius: 999px;
+    background: #334155;
+    border: none;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.18s;
+  }
+  .switch::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #f8fafc;
+    transition: transform 0.18s;
+  }
+  .switch.on { background: #10b981; }
+  .switch.on::after { transform: translateX(20px); }
+  .seg-group {
+    display: inline-flex;
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 10px;
+    cursor: pointer;
+  }
+  .seg-btn.active { background: #2563eb; color: #fff; }
+  .cfg-action-btn {
+    background: #1e293b;
+    border: 1px solid #334155;
+    color: #e2e8f0;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .cfg-action-btn:active { background: #334155; }
+
   @media (orientation: landscape) {
     .dock { padding: 6px 10px; gap: 5px; max-height: 46vh; }
     .spd-pill { padding: 3px 4px; }
@@ -1041,20 +1166,21 @@ svg.leaflet-image-layer.leaflet-interactive path {
       <span id="statusPill" class="status-pill st-idle"><span class="st-dot"></span><span id="statusText">待机</span></span>
       <div id="metrics" class="metrics">点击地图选点沿路开跑</div>
     </div>
-    <button id="btnHide" class="btn-hide">隐藏</button>
+    <div class="top-actions">
+      <button id="btnSettings" class="btn-icon">⚙ 设置</button>
+      <button id="btnHide" class="btn-hide">隐藏</button>
+    </div>
   </div>
 
   <div class="map-wrap">
     <div id="map"></div>
 
     <div class="map-tools-left">
-      <button id="btnMapSrc" class="map-btn">腾讯标准</button>
       <button id="btnTapMode" class="map-btn" title="切换点击地图行为">点选菜单</button>
     </div>
 
     <div class="map-tools-right">
       <button id="btnCenter" class="map-btn">⌖ 归位</button>
-      <button id="btnRealGps" class="map-btn">📍 真机</button>
     </div>
 
     <div id="mapToast" class="map-toast"></div>
@@ -1081,16 +1207,71 @@ svg.leaflet-image-layer.leaflet-interactive path {
       <button class="spd-pill" data-idx="3">快跑<span>4'00"</span></button>
     </div>
     <div class="slider-row">
-      <button id="btnUnit" class="unit-btn" title="点击切换配速/速度单位">配速⇄</button>
       <input id="speedSlider" type="range" min="180" max="900" step="10" value="360">
-      <span id="speedLabel" class="slider-val">6'00"/km · 2.8m/s</span>
+      <span id="speedLabel" class="slider-val" title="点击切换配速/速度单位" style="cursor:pointer;">6'00"/km · 2.8m/s</span>
     </div>
     <div class="ctrl-row">
       <button id="btnPauseResume" class="ctrl-btn c-warn" disabled>暂停</button>
       <button id="btnUndo" class="ctrl-btn c-ghost" disabled>撤销点</button>
       <button id="btnClear" class="ctrl-btn c-danger" disabled>清空点</button>
-      <button id="btnLoop" class="ctrl-btn c-ghost">循环:关</button>
-      <button id="btnJitter" class="ctrl-btn c-ghost on">抖动:开</button>
+    </div>
+  </div>
+</div>
+
+<div id="settingsView" class="settings-view">
+  <div class="settings-head">
+    <button id="btnSettingsBack" class="btn-icon">← 返回地图</button>
+    <span class="settings-title">插件设置</span>
+    <span style="width:68px;"></span>
+  </div>
+  <div class="settings-body">
+    <div class="cfg-card">
+      <div class="cfg-card-title">跑步控制</div>
+      <div class="cfg-item">
+        <div class="cfg-info">
+          <div class="cfg-label">循环跑（自动闭环）</div>
+          <div class="cfg-desc">≥3个目标点时自动平滑闭环循环跑步</div>
+        </div>
+        <button id="swLoop" class="switch" type="button"></button>
+      </div>
+      <div class="cfg-item">
+        <div class="cfg-info">
+          <div class="cfg-label">拟真微抖动</div>
+          <div class="cfg-desc">轻微随机速度波动与横向偏移，轨迹更自然</div>
+        </div>
+        <button id="swJitter" class="switch on" type="button"></button>
+      </div>
+      <div class="cfg-item">
+        <div class="cfg-info">
+          <div class="cfg-label">速度显示单位</div>
+          <div class="cfg-desc">切换主界面预设与滑块单位</div>
+        </div>
+        <div class="seg-group">
+          <button id="segUnitPace" class="seg-btn active" type="button">配速</button>
+          <button id="segUnitMs" class="seg-btn" type="button">m/s</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="cfg-card">
+      <div class="cfg-card-title">地图与定位</div>
+      <div class="cfg-item">
+        <div class="cfg-info">
+          <div class="cfg-label">地图底图源</div>
+          <div class="cfg-desc">腾讯标准与微信小程序 GCJ-02 坐标系完全一致</div>
+        </div>
+        <div class="seg-group">
+          <button id="segTileTx" class="seg-btn active" type="button">腾讯标准</button>
+          <button id="segTileGd" class="seg-btn" type="button">高德备用</button>
+        </div>
+      </div>
+      <div class="cfg-item">
+        <div class="cfg-info">
+          <div class="cfg-label">同步真机当前位置</div>
+          <div class="cfg-desc">读取手机真实 GPS 并重置待机起点</div>
+        </div>
+        <button id="btnRealGps" class="cfg-action-btn" type="button">📍 读取真机</button>
+      </div>
     </div>
   </div>
 </div>
@@ -1101,10 +1282,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
   if (globalThis.__WAD_MOCK_RUN_LOGIC__) return;
 
   var state = {
-    enabled: false,
+    enabled: true,
     watching: false,
     lastLoc: null,
-    listeners: []
+    listeners: [],
+    nativeWrappers: [],
+    pendingGetLocs: []
   };
 
   function buildPayload(loc, reqType) {
@@ -1119,6 +1302,26 @@ svg.leaflet-image-layer.leaflet-interactive path {
       horizontalAccuracy: typeof loc.accuracy === 'number' ? loc.accuracy : 5,
       errMsg: 'getLocation:ok'
     };
+  }
+
+  function flushPendingGetLocs(loc) {
+    if (!loc || state.pendingGetLocs.length === 0) return;
+    var queue = state.pendingGetLocs.slice();
+    state.pendingGetLocs = [];
+    for (var i = 0; i < queue.length; i++) {
+      var item = queue[i];
+      if (item.timer) {
+        clearTimeout(item.timer);
+        item.timer = null;
+      }
+      (function (opt) {
+        var res = buildPayload(loc, opt && opt.type);
+        setTimeout(function () {
+          try { opt && typeof opt.success === 'function' && opt.success(res); } catch (e) {}
+          try { opt && typeof opt.complete === 'function' && opt.complete(res); } catch (e) {}
+        }, 5);
+      })(item.opt);
+    }
   }
 
   function dispatchLocation(loc) {
@@ -1143,9 +1346,10 @@ svg.leaflet-image-layer.leaflet-interactive path {
       state.enabled = !!(loc && loc.enabled);
       if (loc && typeof loc.gcjLat === 'number' && typeof loc.gcjLng === 'number') {
         state.lastLoc = loc;
+        if (state.enabled) flushPendingGetLocs(loc);
         dispatchLocation(loc);
       }
-      return { ok: true, watching: state.watching, listeners: state.listeners.length };
+      return { ok: true, watching: state.watching, listeners: state.listeners.length, hasLoc: !!state.lastLoc };
     },
     setEnabled: function (flag) {
       state.enabled = !!flag;
@@ -1163,12 +1367,30 @@ svg.leaflet-image-layer.leaflet-interactive path {
     hooked = true;
 
     wadLogic.hook(wx, 'getLocation', function (orig, opt) {
-      if (state.enabled && state.lastLoc) {
-        var res = buildPayload(state.lastLoc, opt && opt.type);
-        setTimeout(function () {
-          try { opt && typeof opt.success === 'function' && opt.success(res); } catch (e) {}
-          try { opt && typeof opt.complete === 'function' && opt.complete(res); } catch (e) {}
-        }, 5);
+      if (state.enabled) {
+        if (state.lastLoc) {
+          var res = buildPayload(state.lastLoc, opt && opt.type);
+          setTimeout(function () {
+            try { opt && typeof opt.success === 'function' && opt.success(res); } catch (e) {}
+            try { opt && typeof opt.complete === 'function' && opt.complete(res); } catch (e) {}
+          }, 5);
+          return;
+        }
+        var ctx = this;
+        var restArgs = Array.prototype.slice.call(arguments, 1);
+        var pending = { opt: opt, orig: orig, ctx: ctx, args: restArgs, timer: null };
+        pending.timer = setTimeout(function () {
+          var idx = state.pendingGetLocs.indexOf(pending);
+          if (idx >= 0) state.pendingGetLocs.splice(idx, 1);
+          if (state.enabled && state.lastLoc) {
+            var res2 = buildPayload(state.lastLoc, opt && opt.type);
+            try { opt && typeof opt.success === 'function' && opt.success(res2); } catch (e) {}
+            try { opt && typeof opt.complete === 'function' && opt.complete(res2); } catch (e) {}
+          } else {
+            try { orig.apply(ctx, restArgs); } catch (e) {}
+          }
+        }, 5000);
+        state.pendingGetLocs.push(pending);
         return;
       }
       return orig.apply(this, Array.prototype.slice.call(arguments, 1));
@@ -1179,6 +1401,14 @@ svg.leaflet-image-layer.leaflet-interactive path {
         state.listeners.push(cb);
       }
       if (state.enabled) return;
+      if (typeof cb === 'function') {
+        var wrapper = function () {
+          if (state.enabled) return;
+          return cb.apply(this, arguments);
+        };
+        state.nativeWrappers.push({ cb: cb, wrapper: wrapper });
+        return orig.call(this, wrapper);
+      }
       return orig.apply(this, Array.prototype.slice.call(arguments, 1));
     });
 
@@ -1186,8 +1416,16 @@ svg.leaflet-image-layer.leaflet-interactive path {
       if (typeof cb === 'function') {
         var idx = state.listeners.indexOf(cb);
         if (idx >= 0) state.listeners.splice(idx, 1);
+        for (var i = state.nativeWrappers.length - 1; i >= 0; i--) {
+          if (state.nativeWrappers[i].cb === cb) {
+            var w = state.nativeWrappers[i].wrapper;
+            state.nativeWrappers.splice(i, 1);
+            try { orig.call(this, w); } catch (e) {}
+          }
+        }
       } else {
         state.listeners = [];
+        state.nativeWrappers = [];
       }
       return orig.apply(this, Array.prototype.slice.call(arguments, 1));
     });
@@ -1760,24 +1998,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
       var acc = Number((3.2 + Math.random() * 2.8).toFixed(1));
       var alt = Number((35 + (Math.random() - 0.5) * 1.6).toFixed(1));
 
-      if (enabled) {
-        var movedEnough = lastAppliedLat === null ||
-          Math.abs(gcjLat - lastAppliedLat) > 1e-6 ||
-          Math.abs(gcjLng - lastAppliedLng) > 1e-6;
-        if (movedEnough) {
-          try {
-            await wad.location.setMiniAppLocation({
-              latitude: gcjLat,
-              longitude: gcjLng,
-              coordType: 'gcj02',
-              appId: '*'
-            });
-            lastAppliedLat = gcjLat;
-            lastAppliedLng = gcjLng;
-          } catch (e) {}
-        }
-      }
-
       var payload = {
         enabled: !!enabled,
         gcjLat: gcjLat,
@@ -1789,10 +2009,40 @@ svg.leaflet-image-layer.leaflet-interactive path {
         accuracy: acc,
         altitude: alt
       };
-      try {
-        var expr = 'globalThis.__WAD_MOCK_RUN_LOGIC__ && globalThis.__WAD_MOCK_RUN_LOGIC__.update(' + JSON.stringify(payload) + ')';
-        await wad.runtime.logicRuntime.eval({ expression: expr });
-      } catch (e) {}
+
+      var tasks = [];
+      if (enabled) {
+        var movedEnough = lastAppliedLat === null ||
+          Math.abs(gcjLat - lastAppliedLat) > 1e-6 ||
+          Math.abs(gcjLng - lastAppliedLng) > 1e-6;
+        if (movedEnough) {
+          tasks.push((async function () {
+            try {
+              await wad.location.setMiniAppLocation({
+                latitude: gcjLat,
+                longitude: gcjLng,
+                coordType: 'gcj02',
+                appId: '*'
+              });
+              lastAppliedLat = gcjLat;
+              lastAppliedLng = gcjLng;
+            } catch (e) {}
+          })());
+        }
+      }
+
+      var logicOk = false;
+      tasks.push((async function () {
+        try {
+          var expr = '(function(){if(!globalThis.__WAD_MOCK_RUN_LOGIC__||typeof wx==="undefined")return "";globalThis.__WAD_MOCK_RUN_LOGIC__.update(' + JSON.stringify(payload) + ');return "OK";})()';
+          var res = await wad.runtime.logicRuntime.eval({ expression: expr });
+          var raw = res && (res.result !== undefined ? res.result : res.value);
+          if (raw === 'OK') logicOk = true;
+        } catch (e) {}
+      })());
+
+      await Promise.all(tasks);
+      return { ok: true, logicOk: logicOk };
     }
 
     return { push: push };
@@ -1803,7 +2053,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   // =========================================================================
   var state = {
     mode: 'idle',           // idle | planning | running | paused
-    mockEnabled: false,
+    mockEnabled: true,
     currentPos: null,       // { lat, lng } in GCJ-02
     speedMs: 2.78,
     currentSpeedMs: 0,
@@ -1825,9 +2075,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
 
   var generation = 0;
   var tickTimer = null;
+  var lastTickTs = 0;
+  var logicSynced = false;
   var panelOpen = false;
   var lastToggleAt = 0;
   var lastStatePushTs = 0;
+  var lastSentFabMode = '';
   var fabSyncBusy = false;
 
   async function saveCfg() {
@@ -1884,12 +2137,21 @@ svg.leaflet-image-layer.leaflet-interactive path {
     var now = Date.now();
     if (!force && now - lastStatePushTs < 250) return;
     lastStatePushTs = now;
-    try {
-      await wad.state.set('run', buildSnapshot());
-    } catch (e) {}
-    try {
-      await wad.message.send('render', 'ui:status', { mode: state.mode });
-    } catch (e) {}
+    var tasks = [];
+    tasks.push((async function () {
+      try {
+        await wad.state.set('run', buildSnapshot());
+      } catch (e) {}
+    })());
+    if (force || state.mode !== lastSentFabMode) {
+      lastSentFabMode = state.mode;
+      tasks.push((async function () {
+        try {
+          await wad.message.send('render', 'ui:status', { mode: state.mode });
+        } catch (e) {}
+      })());
+    }
+    await Promise.all(tasks);
   }
 
   function stopLoop() {
@@ -2014,22 +2276,29 @@ svg.leaflet-image-layer.leaflet-interactive path {
     fabSyncBusy = false;
   }
 
-  function scheduleTick(myGen) {
+  function scheduleTick(myGen, delayMs) {
     stopLoop();
+    var delay = typeof delayMs === 'number' ? Math.max(40, Math.round(delayMs)) : TICK_MS;
     tickTimer = setTimeout(function () {
       runTick(myGen);
-    }, TICK_MS);
+    }, delay);
   }
 
   async function runTick(myGen) {
     if (myGen !== generation || state.mode !== 'running') return;
+    var tickStart = Date.now();
+    var dtSec = lastTickTs > 0 ? (tickStart - lastTickTs) / 1000.0 : (TICK_MS / 1000.0);
+    if (!isFinite(dtSec) || dtSec < 0.05) dtSec = 0.05;
+    if (dtSec > 3.0) dtSec = 3.0;
+    lastTickTs = tickStart;
+
     if (!state.currentPos || state.routeIndex >= state.routePoints.length) {
       if (state.loopEnabled && state.routePoints.length >= 3) {
         state.lapCount++;
         state.routeIndex = 1;
         state.lastMsg = '循环第 ' + (state.lapCount + 1) + ' 圈 (' + Math.round(state.totalDistanceM) + 'm)';
         await publishState(true);
-        scheduleTick(myGen);
+        scheduleTick(myGen, Math.max(40, TICK_MS - (Date.now() - tickStart)));
         return;
       }
       state.mode = 'idle';
@@ -2040,7 +2309,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
       return;
     }
 
-    var dtSec = TICK_MS / 1000.0;
     var speedFactor = state.jitterEnabled ? (1.0 + (Math.random() - 0.5) * 0.10) : 1.0;
     var stepBudget = state.speedMs * speedFactor * dtSec;
     var cur = state.currentPos;
@@ -2063,10 +2331,10 @@ svg.leaflet-image-layer.leaflet-interactive path {
         continue;
       }
       brg = Coord.bearing(cur.lat, cur.lng, wp.lat, wp.lng);
-      if (dist <= stepBudget) {
+      if (dist <= stepBudget + 0.3) {
         cur = { lat: wp.lat, lng: wp.lng };
         moved += dist;
-        stepBudget -= dist;
+        stepBudget = Math.max(0, stepBudget - dist);
         state.routeIndex++;
         if (!state.loopEnabled) {
           while (state.targets.length > 0 && state.routeIndex > state.targets[0].endIdx) {
@@ -2096,15 +2364,16 @@ svg.leaflet-image-layer.leaflet-interactive path {
       outLng = jittered.lng;
     }
 
-    await LocationBridge.push(outLat, outLng, Math.max(0.2, state.currentSpeedMs), brg, state.mockEnabled);
-
     if (state.routeIndex >= state.routePoints.length) {
+      await LocationBridge.push(outLat, outLng, Math.max(0.2, state.currentSpeedMs), brg, state.mockEnabled);
       if (state.loopEnabled && state.routePoints.length >= 3) {
         state.lapCount++;
         state.routeIndex = 1;
         state.lastMsg = '循环第 ' + (state.lapCount + 1) + ' 圈 (' + Math.round(state.totalDistanceM) + 'm)';
         await publishState(true);
-        if (myGen === generation && state.mode === 'running') scheduleTick(myGen);
+        if (myGen === generation && state.mode === 'running') {
+          scheduleTick(myGen, Math.max(40, TICK_MS - (Date.now() - tickStart)));
+        }
         return;
       }
       state.mode = 'idle';
@@ -2121,9 +2390,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
       return;
     }
 
-    await publishState(false);
+    await Promise.all([
+      LocationBridge.push(outLat, outLng, Math.max(0.2, state.currentSpeedMs), brg, state.mockEnabled),
+      publishState(false)
+    ]);
     if (myGen === generation && state.mode === 'running') {
-      scheduleTick(myGen);
+      scheduleTick(myGen, Math.max(40, TICK_MS - (Date.now() - tickStart)));
     }
   }
 
@@ -2140,6 +2412,16 @@ svg.leaflet-image-layer.leaflet-interactive path {
     return state.currentPos;
   }
 
+  async function syncInitialMockLocation() {
+    if (!state.currentPos || !state.mockEnabled) return false;
+    var r = await LocationBridge.push(state.currentPos.lat, state.currentPos.lng, 0, state.bearingDeg, true);
+    if (r && r.logicOk) {
+      logicSynced = true;
+      return true;
+    }
+    return false;
+  }
+
   // Register ALL handlers & lifecycle hooks synchronously BEFORE await wad.ready()
   wad.message.on('ui:togglePanel', async function () {
     await doTogglePanel();
@@ -2149,6 +2431,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
     wad.lifecycle.pageSwitch(function () {
       syncFabVisiblePages();
       setTimeout(syncFabVisiblePages, 180);
+      if (!logicSynced && state.currentPos && state.mockEnabled) {
+        syncInitialMockLocation();
+      }
     });
   }
 
@@ -2204,9 +2489,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
     state.lastMsg = (planned.source === 'straight' ? '直线跑步' : '沿道路开跑') + ' (' + Math.round(state.totalDistanceM) + 'm)';
 
     await LocationBridge.push(state.currentPos.lat, state.currentPos.lng, state.speedMs, state.bearingDeg, true);
+    logicSynced = true;
     await saveCfg();
     await publishState(true);
-    scheduleTick(myGen);
+    lastTickTs = Date.now();
+    scheduleTick(myGen, TICK_MS);
     return { ok: true, distanceM: Math.round(state.totalDistanceM), source: planned.source };
   });
 
@@ -2252,9 +2539,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
       state.lastMsg = (isStraight ? '第 1 段直线' : '第 1 段道路') + ' (' + Math.round(state.totalDistanceM) + 'm)';
 
       await LocationBridge.push(state.currentPos.lat, state.currentPos.lng, state.speedMs, state.bearingDeg, true);
+      logicSynced = true;
       await saveCfg();
       await publishState(true);
-      scheduleTick(myGenNew);
+      lastTickTs = Date.now();
+      scheduleTick(myGenNew, TICK_MS);
       return { ok: true, appended: true, count: 1, distanceM: Math.round(plan0.distanceM), straight: isStraight };
     }
 
@@ -2382,7 +2671,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
     state.mode = 'running';
     state.lastMsg = '继续跑步';
     await publishState(true);
-    scheduleTick(generation);
+    lastTickTs = Date.now();
+    scheduleTick(generation, TICK_MS);
     return { ok: true };
   });
 
@@ -2420,6 +2710,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
         var gcj = Coord.wgs84ToGcj02(sys.latitude, sys.longitude);
         if (state.mode === 'idle') {
           state.currentPos = gcj;
+          await LocationBridge.push(gcj.lat, gcj.lng, 0, state.bearingDeg, state.mockEnabled);
           await saveCfg();
           await publishState(true);
         }
@@ -2448,10 +2739,25 @@ svg.leaflet-image-layer.leaflet-interactive path {
   } catch (e) {}
 
   await ensureStartPos();
+  state.mockEnabled = true;
+  await syncInitialMockLocation();
+  if (!logicSynced) {
+    var initTries = 0;
+    var initSyncTimer = setInterval(async function () {
+      initTries++;
+      if (logicSynced || state.mode === 'running' || initTries > 40) {
+        clearInterval(initSyncTimer);
+        return;
+      }
+      await syncInitialMockLocation();
+    }, 200);
+  }
   await publishState(true);
 
   syncFabVisiblePages();
-  setInterval(syncFabVisiblePages, 1000);
+  setInterval(function () {
+    if (state.mode !== 'running') syncFabVisiblePages();
+  }, 3000);
 })();
 </script>
 
@@ -2531,8 +2837,10 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var elStatusPill = document.getElementById('statusPill');
   var elStatusText = document.getElementById('statusText');
   var elMetrics = document.getElementById('metrics');
+  var elBtnSettings = document.getElementById('btnSettings');
+  var elSettingsView = document.getElementById('settingsView');
+  var elBtnSettingsBack = document.getElementById('btnSettingsBack');
   var elBtnHide = document.getElementById('btnHide');
-  var elBtnMapSrc = document.getElementById('btnMapSrc');
   var elBtnTapMode = document.getElementById('btnTapMode');
   var elBtnCenter = document.getElementById('btnCenter');
   var elBtnRealGps = document.getElementById('btnRealGps');
@@ -2543,14 +2851,17 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var elBtnAppendTo = document.getElementById('btnAppendTo');
   var elBtnAppendStraight = document.getElementById('btnAppendStraight');
   var elBtnTeleport = document.getElementById('btnTeleport');
-  var elBtnUnit = document.getElementById('btnUnit');
   var elSpeedSlider = document.getElementById('speedSlider');
   var elSpeedLabel = document.getElementById('speedLabel');
   var elBtnPauseResume = document.getElementById('btnPauseResume');
   var elBtnUndo = document.getElementById('btnUndo');
   var elBtnClear = document.getElementById('btnClear');
-  var elBtnLoop = document.getElementById('btnLoop');
-  var elBtnJitter = document.getElementById('btnJitter');
+  var elSwLoop = document.getElementById('swLoop');
+  var elSwJitter = document.getElementById('swJitter');
+  var elSegUnitPace = document.getElementById('segUnitPace');
+  var elSegUnitMs = document.getElementById('segUnitMs');
+  var elSegTileTx = document.getElementById('segTileTx');
+  var elSegTileGd = document.getElementById('segTileGd');
   var elToast = document.getElementById('mapToast');
   var spdPills = document.querySelectorAll('.spd-pill');
 
@@ -2598,8 +2909,10 @@ svg.leaflet-image-layer.leaflet-interactive path {
       else spdPills[i].classList.remove('active');
     }
 
+    elSegUnitPace.className = 'seg-btn' + (speedUnit === 'pace' ? ' active' : '');
+    elSegUnitMs.className = 'seg-btn' + (speedUnit === 'ms' ? ' active' : '');
+
     if (speedUnit === 'pace') {
-      elBtnUnit.textContent = '配速⇄';
       var secPerKm = Math.max(180, Math.min(900, Math.round(1000 / Math.max(0.5, spd) / 10) * 10));
       elSpeedSlider.min = '180';
       elSpeedSlider.max = '900';
@@ -2607,7 +2920,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
       elSpeedSlider.value = String(secPerKm);
       elSpeedLabel.textContent = formatPace(spd) + '/km · ' + spd.toFixed(1) + 'm/s';
     } else {
-      elBtnUnit.textContent = 'm/s⇄';
       elSpeedSlider.min = '0.5';
       elSpeedSlider.max = '8.0';
       elSpeedSlider.step = '0.1';
@@ -2630,7 +2942,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
     if (activeTileLayer && map) map.removeLayer(activeTileLayer);
     activeTileLayer = TILE_MODES[tileModeIdx].create();
     activeTileLayer.addTo(map);
-    elBtnMapSrc.textContent = TILE_MODES[tileModeIdx].name;
+    elSegTileTx.className = 'seg-btn' + (tileModeIdx === 0 ? ' active' : '');
+    elSegTileGd.className = 'seg-btn' + (tileModeIdx === 1 ? ' active' : '');
   }
 
   function initMap() {
@@ -2712,10 +3025,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
     elBtnPauseResume.className = 'ctrl-btn ' + (s.mode === 'paused' ? 'c-primary' : 'c-warn');
     elBtnUndo.disabled = !hasTargets;
     elBtnClear.disabled = !hasTargets && !isActive && s.mode !== 'planning';
-    elBtnLoop.textContent = s.loopEnabled ? '循环:开' : '循环:关';
-    elBtnLoop.className = 'ctrl-btn c-ghost' + (s.loopEnabled ? ' on' : '');
-    elBtnJitter.textContent = s.jitterEnabled ? '抖动:开' : '抖动:关';
-    elBtnJitter.className = 'ctrl-btn c-ghost' + (s.jitterEnabled ? ' on' : '');
+    elSwLoop.className = 'switch' + (s.loopEnabled ? ' on' : '');
+    elSwJitter.className = 'switch' + (s.jitterEnabled ? ' on' : '');
 
     if (!map) return;
 
@@ -2757,13 +3068,22 @@ svg.leaflet-image-layer.leaflet-interactive path {
     }
   }
 
+  elBtnSettings.onclick = function () {
+    elSettingsView.classList.add('open');
+  };
+  elBtnSettingsBack.onclick = function () {
+    elSettingsView.classList.remove('open');
+  };
+
   elBtnHide.onclick = function () {
     wad.message.callBackground('ui:closePanel', {});
   };
 
-  elBtnMapSrc.onclick = function () {
-    setTileMode(tileModeIdx + 1);
-    showToast('已切换底图：' + TILE_MODES[tileModeIdx].name);
+  elSegTileTx.onclick = function () {
+    if (tileModeIdx !== 0) { setTileMode(0); showToast('已切换底图：腾讯标准'); }
+  };
+  elSegTileGd.onclick = function () {
+    if (tileModeIdx !== 1) { setTileMode(1); showToast('已切换底图：高德备用'); }
   };
 
   elBtnTapMode.onclick = function () {
@@ -2842,12 +3162,15 @@ svg.leaflet-image-layer.leaflet-interactive path {
     showToast('已瞬移至目标点');
   };
 
-  elBtnUnit.onclick = function () {
-    speedUnit = speedUnit === 'pace' ? 'ms' : 'pace';
+  function setSpeedUnit(unit) {
+    speedUnit = unit === 'ms' ? 'ms' : 'pace';
     try { window.localStorage && window.localStorage.setItem(UNIT_KEY, speedUnit); } catch (e) {}
     updateSpeedUI(currentSpeedMs);
     showToast(speedUnit === 'pace' ? '已切换：配速 (几分/公里)' : '已切换：速度 (米/秒)');
-  };
+  }
+  elSegUnitPace.onclick = function () { setSpeedUnit('pace'); };
+  elSegUnitMs.onclick = function () { setSpeedUnit('ms'); };
+  elSpeedLabel.onclick = function () { setSpeedUnit(speedUnit === 'pace' ? 'ms' : 'pace'); };
 
   for (var i = 0; i < spdPills.length; i++) {
     spdPills[i].onclick = function () {
@@ -2898,13 +3221,13 @@ svg.leaflet-image-layer.leaflet-interactive path {
     showToast('已清空全部目标点');
   };
 
-  elBtnLoop.onclick = function () {
+  elSwLoop.onclick = function () {
     var next = !(latestSnap && latestSnap.loopEnabled);
     wad.message.callBackground('cfg:loop', { enabled: next });
     showToast(next ? '已开启循环（≥3点实时平滑闭环）' : '已关闭循环');
   };
 
-  elBtnJitter.onclick = function () {
+  elSwJitter.onclick = function () {
     var next = !(latestSnap && latestSnap.jitterEnabled);
     wad.message.callBackground('cfg:jitter', { enabled: next });
   };
