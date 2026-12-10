@@ -8,10 +8,10 @@
 {
   "package": "qust-run",
   "name": "青科校园跑",
-  "version": "1.3.1",
-  "versionCode": 131,
+  "version": "1.4.0",
+  "versionCode": 140,
   "author": "fangzi2006",
-  "description": "青科校园跑特供版（爱体育/爱跑步Run）：一键自动开始并逐点验证打卡、可设有效打卡点数(默认3个)、校内闭环补距控速、服务端确认有效后自动提交",
+  "description": "青科校园跑特供版（爱体育/爱跑步Run）：兼容操场固定点绕圈与大校园道路规划、一键自动开始逐点打卡、自动补距控速与服务端确认自动提交",
   "appIds": ["wxfdec4683ede4b687"],
   "exportable": true
 }
@@ -1188,13 +1188,15 @@ svg.leaflet-image-layer.leaflet-interactive path {
     display: inline-block;
     font-size: 10px;
     font-weight: 700;
-    padding: 1px 6px;
+    padding: 2px 7px;
     border-radius: 999px;
-    margin-left: 4px;
-    vertical-align: middle;
+    flex-shrink: 0;
+    cursor: pointer;
+    border: 1px solid transparent;
+    user-select: none;
   }
-  .valid-badge.ok { background: rgba(16,185,129,0.2); color: #4ade80; border: 1px solid rgba(52,211,153,0.4); }
-  .valid-badge.wait { background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid rgba(251,191,36,0.35); }
+  .valid-badge.ok { background: rgba(16,185,129,0.22); color: #4ade80; border-color: rgba(52,211,153,0.45); }
+  .valid-badge.wait { background: rgba(245,158,11,0.2); color: #fbbf24; border-color: rgba(251,191,36,0.4); }
 
   .settings-view {
     position: fixed;
@@ -1376,6 +1378,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
 
   <div class="cp-bar">
     <div id="cpSummary" class="cp-summary" title="点击定位到当前已解锁打卡点">正在同步小程序打卡点...</div>
+    <button id="btnAutoSubBadge" class="valid-badge ok" type="button" title="点击快速开关自动提交">自动提交:开</button>
     <div class="cp-legend">
       <span class="lg-item"><span class="lg-dot lg-checked"></span>已打</span>
       <span class="lg-item"><span class="lg-dot lg-unlocked"></span>已解锁</span>
@@ -1452,6 +1455,17 @@ svg.leaflet-image-layer.leaflet-interactive path {
           <div class="cfg-desc">自动跑期间若平均配速偏离有效区间则自动调速并提示；关闭后完全按滑块速度跑</div>
         </div>
         <button id="swAutoPace" class="switch on" type="button"></button>
+      </div>
+      <div class="cfg-item">
+        <div class="cfg-info">
+          <div class="cfg-label">自动跑路线模式</div>
+          <div class="cfg-desc">智能模式：打卡点集中在操场(≤260m)自动平滑绕圈，大校园自动沿道路</div>
+        </div>
+        <div class="seg-group">
+          <button id="segRouteAuto" class="seg-btn active" type="button">智能</button>
+          <button id="segRouteRoad" class="seg-btn" type="button">沿道路</button>
+          <button id="segRouteTrack" class="seg-btn" type="button">操场圈</button>
+        </div>
       </div>
       <div class="cfg-item">
         <div class="cfg-info">
@@ -2285,6 +2299,62 @@ svg.leaflet-image-layer.leaflet-interactive path {
       }
       return bestIdx;
     }
+    function maxSpanMeters(pts) {
+      if (!pts || pts.length < 2) return 0;
+      var maxD = 0;
+      for (var i = 0; i < pts.length; i++) {
+        for (var j = i + 1; j < pts.length; j++) {
+          var d = haversine(pts[i].lat, pts[i].lng, pts[j].lat, pts[j].lng);
+          if (d > maxD) maxD = d;
+        }
+      }
+      return maxD;
+    }
+    // Catmull-Rom closed spline passing EXACTLY through every checkpoint (ideal for 400m stadium tracks)
+    function smoothTrackLoop(pts, stepsPerSeg) {
+      if (!pts || pts.length < 2) return pts || [];
+      var n = pts.length;
+      if (n === 2) {
+        // Build a gentle oval passing right through both points
+        var midLat = (pts[0].lat + pts[1].lat) / 2;
+        var midLng = (pts[0].lng + pts[1].lng) / 2;
+        var dist = haversine(pts[0].lat, pts[0].lng, pts[1].lat, pts[1].lng);
+        var brg = bearing(pts[0].lat, pts[0].lng, pts[1].lat, pts[1].lng);
+        var halfW = Math.max(18, Math.min(45, dist * 0.35));
+        var side1 = advance(midLat, midLng, (brg + 90) % 360, halfW);
+        var side2 = advance(midLat, midLng, (brg + 270) % 360, halfW);
+        pts = [pts[0], side1, pts[1], side2];
+        n = 4;
+      }
+      var steps = stepsPerSeg || 8;
+      var out = [];
+      for (var i = 0; i < n; i++) {
+        var p0 = pts[(i - 1 + n) % n];
+        var p1 = pts[i];
+        var p2 = pts[(i + 1) % n];
+        var p3 = pts[(i + 2) % n];
+        for (var s = 0; s < steps; s++) {
+          var t = s / steps;
+          var t2 = t * t;
+          var t3 = t2 * t;
+          var lat = 0.5 * (
+            (2 * p1.lat) +
+            (-p0.lat + p2.lat) * t +
+            (2 * p0.lat - 5 * p1.lat + 4 * p2.lat - p3.lat) * t2 +
+            (-p0.lat + 3 * p1.lat - 3 * p2.lat + p3.lat) * t3
+          );
+          var lng = 0.5 * (
+            (2 * p1.lng) +
+            (-p0.lng + p2.lng) * t +
+            (2 * p0.lng - 5 * p1.lng + 4 * p2.lng - p3.lng) * t2 +
+            (-p0.lng + 3 * p1.lng - 3 * p2.lng + p3.lng) * t3
+          );
+          out.push({ lat: lat, lng: lng });
+        }
+      }
+      out.push({ lat: pts[0].lat, lng: pts[0].lng });
+      return out;
+    }
     return {
       wgs84ToGcj02: wgs84ToGcj02,
       gcj02ToWgs84: gcj02ToWgs84,
@@ -2293,6 +2363,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
       advance: advance,
       polylineLength: polylineLength,
       smoothClosedLoop: smoothClosedLoop,
+      smoothTrackLoop: smoothTrackLoop,
+      maxSpanMeters: maxSpanMeters,
       findNearestIndex: findNearestIndex
     };
   })();
@@ -2619,7 +2691,79 @@ svg.leaflet-image-layer.leaflet-interactive path {
     return !!(check2 && check2.items && check2.items[cpIdx] && check2.items[cpIdx].status === 'checked');
   }
 
+  function shouldUseTrackMode(items) {
+    if (state.autoRouteMode === 'track') return true;
+    if (state.autoRouteMode === 'road') return false;
+    // Smart auto-detection: playground/stadium checkpoints cluster within <= 260m (400m track)
+    if (!items || items.length < 2) return false;
+    return Coord.maxSpanMeters(items) <= 260;
+  }
+
   async function buildCampusRoadLoop(items, startPos, singleNextCp) {
+    var useTrack = shouldUseTrackMode(items);
+
+    // Track/Playground mode (400m track): smooth Catmull-Rom oval passing directly through every checkpoint!
+    if (useTrack && items.length >= 2) {
+      var ring = items.map(function (c) { return { lat: c.lat, lng: c.lng, name: c.name }; });
+      var trackPts = Coord.smoothTrackLoop(ring, 8);
+      var entryIdx = Coord.findNearestIndex(trackPts, startPos);
+      // Reorder closed loop to start from current position -> entryIdx -> full lap around track
+      var ordered = [{ lat: startPos.lat, lng: startPos.lng }];
+      if (singleNextCp) {
+        // Route smoothly along the track arc from entryIdx until reaching singleNextCp
+        var destIdx = Coord.findNearestIndex(trackPts, singleNextCp);
+        var totalN = trackPts.length - 1;
+        var fwdSteps = (destIdx - entryIdx + totalN) % totalN;
+        if (fwdSteps === 0) {
+          ordered.push({ lat: singleNextCp.lat, lng: singleNextCp.lng });
+        } else {
+          for (var s = 0; s <= fwdSteps; s++) {
+            ordered.push(trackPts[(entryIdx + s) % totalN]);
+          }
+          var lastP = ordered[ordered.length - 1];
+          if (Coord.haversine(lastP.lat, lastP.lng, singleNextCp.lat, singleNextCp.lng) > 2.0) {
+            ordered.push({ lat: singleNextCp.lat, lng: singleNextCp.lng });
+          }
+        }
+        return {
+          points: ordered,
+          targets: [{
+            lat: singleNextCp.lat,
+            lng: singleNextCp.lng,
+            endIdx: ordered.length - 1,
+            source: 'track-loop',
+            distanceM: Math.round(Coord.polylineLength(ordered)),
+            straight: false
+          }],
+          distanceM: Coord.polylineLength(ordered),
+          source: 'track-loop',
+          isFarmingLoop: false,
+          usedTrack: true
+        };
+      } else {
+        // Farming phase on track: run one full smooth oval lap starting from entryIdx
+        var lapN = trackPts.length - 1;
+        for (var k = 0; k <= lapN; k++) {
+          ordered.push(trackPts[(entryIdx + k) % lapN]);
+        }
+        return {
+          points: ordered,
+          targets: [{
+            lat: ordered[ordered.length - 1].lat,
+            lng: ordered[ordered.length - 1].lng,
+            endIdx: ordered.length - 1,
+            source: 'track-loop',
+            distanceM: Math.round(Coord.polylineLength(ordered)),
+            straight: false
+          }],
+          distanceM: Coord.polylineLength(ordered),
+          source: 'track-loop',
+          isFarmingLoop: true,
+          usedTrack: true
+        };
+      }
+    }
+
     var waypoints = [];
     var isFarmingLoop = false;
     if (singleNextCp) {
@@ -2629,8 +2773,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
       isFarmingLoop = true;
       if (items.length >= 2) {
         var nearestIdx = Coord.findNearestIndex(items, startPos);
-        for (var k = 1; k <= items.length; k++) {
-          var cp = items[(nearestIdx + k) % items.length];
+        for (var k2 = 1; k2 <= items.length; k2++) {
+          var cp = items[(nearestIdx + k2) % items.length];
           waypoints.push({ lat: cp.lat, lng: cp.lng, name: cp.name });
         }
         waypoints.push({ lat: items[nearestIdx].lat, lng: items[nearestIdx].lng, name: items[nearestIdx].name });
@@ -2650,8 +2794,13 @@ svg.leaflet-image-layer.leaflet-interactive path {
     var lastSrc = 'road';
     for (var j = 0; j < waypoints.length; j++) {
       var dst = waypoints[j];
-      if (Coord.haversine(anchor.lat, anchor.lng, dst.lat, dst.lng) < 2.0) continue;
+      var directDist = Coord.haversine(anchor.lat, anchor.lng, dst.lat, dst.lng);
+      if (directDist < 2.0) continue;
       var seg = await RoadRouter.planRoute([anchor, dst], false);
+      // Guard against OSRM snapping stadium/indoor checkpoints onto far-away outside streets
+      if (directDist < 220 && seg.distanceM > directDist * 2.5) {
+        seg = { points: [anchor, dst], distanceM: directDist, source: 'campus-direct' };
+      }
       var segPts = seg.points.length > 1 ? seg.points.slice(1) : seg.points;
       for (var m = 0; m < segPts.length; m++) {
         allPts.push(segPts[m]);
@@ -2668,7 +2817,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       });
       anchor = dst;
     }
-    return { points: allPts, targets: targets, distanceM: totalDist, source: lastSrc, isFarmingLoop: isFarmingLoop };
+    return { points: allPts, targets: targets, distanceM: totalDist, source: lastSrc, isFarmingLoop: isFarmingLoop, usedTrack: false };
   }
 
   async function extendAutoRunRoute(myGen) {
@@ -2907,6 +3056,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     autoSubmitEnabled: true,
     autoSubmitExplicit: false,
     autoPaceEnabled: true,
+    autoRouteMode: 'auto', // 'auto' | 'road' | 'track'
     targetCheckpoints: 3,
     targetKm: 2.0,
     minPaceMin: 3.0,
@@ -2944,6 +3094,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
         autoSubmitEnabled: state.autoSubmitEnabled,
         autoSubmitExplicit: state.autoSubmitExplicit,
         autoPaceEnabled: state.autoPaceEnabled,
+        autoRouteMode: state.autoRouteMode,
         targetCheckpoints: state.targetCheckpoints,
         targetKm: state.targetKm,
         minPaceMin: state.minPaceMin,
@@ -2982,6 +3133,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       autoRunPhase: state.autoRunPhase,
       autoSubmitEnabled: state.autoSubmitEnabled,
       autoPaceEnabled: state.autoPaceEnabled,
+      autoRouteMode: state.autoRouteMode,
       targetCheckpoints: state.targetCheckpoints,
       targetKm: state.targetKm,
       minPaceMin: state.minPaceMin,
@@ -3596,6 +3748,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
     if (typeof data.autoPaceEnabled === 'boolean') {
       state.autoPaceEnabled = data.autoPaceEnabled;
     }
+    if (data.autoRouteMode === 'auto' || data.autoRouteMode === 'road' || data.autoRouteMode === 'track') {
+      state.autoRouteMode = data.autoRouteMode;
+    }
     if (typeof data.targetCheckpoints === 'number' && isFinite(data.targetCheckpoints) && data.targetCheckpoints >= 1 && data.targetCheckpoints <= 10) {
       state.targetCheckpoints = Math.round(data.targetCheckpoints);
     }
@@ -3791,6 +3946,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
         state.autoSubmitExplicit = true;
       }
       if (typeof saved.autoPaceEnabled === 'boolean') state.autoPaceEnabled = saved.autoPaceEnabled;
+      if (saved.autoRouteMode === 'auto' || saved.autoRouteMode === 'road' || saved.autoRouteMode === 'track') {
+        state.autoRouteMode = saved.autoRouteMode;
+      }
       if (typeof saved.targetCheckpoints === 'number' && saved.targetCheckpoints >= 1 && saved.targetCheckpoints <= 10) state.targetCheckpoints = Math.round(saved.targetCheckpoints);
       if (typeof saved.targetKm === 'number' && saved.targetKm >= 0.1 && saved.targetKm <= 20) state.targetKm = saved.targetKm;
       if (typeof saved.minPaceMin === 'number' && saved.minPaceMin >= 1 && saved.minPaceMin <= 15) state.minPaceMin = saved.minPaceMin;
@@ -3898,6 +4056,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var elStatJs = document.getElementById('statJs');
   var elStatSd = document.getElementById('statSd');
   var elCpSummary = document.getElementById('cpSummary');
+  var elBtnAutoSubBadge = document.getElementById('btnAutoSubBadge');
   var elBtnSettings = document.getElementById('btnSettings');
   var elSettingsView = document.getElementById('settingsView');
   var elBtnSettingsBack = document.getElementById('btnSettingsBack');
@@ -3921,6 +4080,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var elBtnClear = document.getElementById('btnClear');
   var elSwAutoSubmit = document.getElementById('swAutoSubmit');
   var elSwAutoPace = document.getElementById('swAutoPace');
+  var elSegRouteAuto = document.getElementById('segRouteAuto');
+  var elSegRouteRoad = document.getElementById('segRouteRoad');
+  var elSegRouteTrack = document.getElementById('segRouteTrack');
   var elInpTargetCp = document.getElementById('inpTargetCp');
   var elInpTargetKm = document.getElementById('inpTargetKm');
   var elInpMinPace = document.getElementById('inpMinPace');
@@ -4082,19 +4244,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
       elAutoSubmitStatus.textContent = '已下发 ' + items.length + ' 个打卡点（达标要求 ' + reqShow + ' 个），点击「自动跑」会自动开始跑步。';
     }
 
-    // Update top checkpoint bar
-    var badgeHtml = '';
-    if (latestSnap && (latestSnap.autoRunActive || (vc && vc.isRunning))) {
-      if (vc && vc.isValid) {
-        badgeHtml = '<span class="valid-badge ok">已达标</span>';
-      } else if (latestSnap.autoSubmitEnabled) {
-        badgeHtml = '<span class="valid-badge ok">自动提交:开</span>';
-      } else {
-        badgeHtml = '<span class="valid-badge wait">未开自动提交</span>';
-      }
-    }
+    // Update top checkpoint bar (badge lives outside cpSummary so it never clips!)
     if (!cpData.ok || items.length === 0) {
-      elCpSummary.innerHTML = '未检测到打卡点（请进入小程序跑步页）' + badgeHtml;
+      elCpSummary.innerHTML = '未检测到打卡点（请进入小程序跑步页）';
     } else {
       var checkedCount = 0;
       var unlockedItem = null;
@@ -4103,11 +4255,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
         else if (items[i].status === 'unlocked' && !unlockedItem) unlockedItem = items[i];
       }
       if (cpData.runDakaFinish || checkedCount === items.length) {
-        elCpSummary.innerHTML = '<span class="done">✓ 全部已打卡 (' + checkedCount + '/' + items.length + ')</span>' + badgeHtml;
+        elCpSummary.innerHTML = '<span class="done">✓ 全部已打卡 (' + checkedCount + '/' + items.length + ')</span>';
       } else if (unlockedItem) {
-        elCpSummary.innerHTML = '打卡 ' + checkedCount + '/' + items.length + ' · 当前: <b>' + escHtml(unlockedItem.name) + '</b>' + badgeHtml;
+        elCpSummary.innerHTML = '打卡 ' + checkedCount + '/' + items.length + ' · 当前: <b>' + escHtml(unlockedItem.name) + '</b>';
       } else {
-        elCpSummary.innerHTML = '打卡 ' + checkedCount + '/' + items.length + badgeHtml;
+        elCpSummary.innerHTML = '打卡 ' + checkedCount + '/' + items.length;
       }
     }
 
@@ -4253,6 +4405,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
     elSwJitter.className = 'switch' + (s.jitterEnabled ? ' on' : '');
     elSwAutoSubmit.className = 'switch' + (s.autoSubmitEnabled ? ' on' : '');
     elSwAutoPace.className = 'switch' + (s.autoPaceEnabled !== false ? ' on' : '');
+    elBtnAutoSubBadge.textContent = s.autoSubmitEnabled ? '自动提交:开' : '自动提交:关';
+    elBtnAutoSubBadge.className = 'valid-badge ' + (s.autoSubmitEnabled ? 'ok' : 'wait');
+    var rm = s.autoRouteMode || 'auto';
+    elSegRouteAuto.className = 'seg-btn' + (rm === 'auto' ? ' active' : '');
+    elSegRouteRoad.className = 'seg-btn' + (rm === 'road' ? ' active' : '');
+    elSegRouteTrack.className = 'seg-btn' + (rm === 'track' ? ' active' : '');
     if (s.paceNotice && s.paceNotice.at && s.paceNotice.at > lastPaceNoticeAt) {
       lastPaceNoticeAt = s.paceNotice.at;
       showToast(s.paceNotice.msg);
@@ -4492,6 +4650,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
   function pushAutoSubmitCfg(patch) {
     wad.message.callBackground('cfg:autoSubmit', patch);
   }
+  elBtnAutoSubBadge.onclick = function () {
+    var next = !(latestSnap && latestSnap.autoSubmitEnabled);
+    pushAutoSubmitCfg({ autoSubmitEnabled: next });
+    showToast(next ? '已开启：成绩达标后自动校验并提交' : '已关闭自动提交（达标后需手动提交）');
+  };
   elSwAutoSubmit.onclick = function () {
     var next = !(latestSnap && latestSnap.autoSubmitEnabled);
     pushAutoSubmitCfg({ autoSubmitEnabled: next });
@@ -4501,6 +4664,18 @@ svg.leaflet-image-layer.leaflet-interactive path {
     var next = !(latestSnap && latestSnap.autoPaceEnabled !== false);
     pushAutoSubmitCfg({ autoPaceEnabled: next });
     showToast(next ? '已开启自动控速：偏离配速区间时自动调速' : '已关闭自动控速：完全按滑块速度跑');
+  };
+  elSegRouteAuto.onclick = function () {
+    pushAutoSubmitCfg({ autoRouteMode: 'auto' });
+    showToast('已切换：智能模式（操场自动绕圈 / 大校园自动沿路）');
+  };
+  elSegRouteRoad.onclick = function () {
+    pushAutoSubmitCfg({ autoRouteMode: 'road' });
+    showToast('已切换：强制沿校园道路规划');
+  };
+  elSegRouteTrack.onclick = function () {
+    pushAutoSubmitCfg({ autoRouteMode: 'track' });
+    showToast('已切换：操场平滑绕圈模式（适合操场固定点绕圈）');
   };
   elInpTargetCp.onchange = function () {
     var v = Math.round(Number(elInpTargetCp.value));
