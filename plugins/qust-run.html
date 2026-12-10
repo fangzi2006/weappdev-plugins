@@ -8,8 +8,8 @@
 {
   "package": "qust-run",
   "name": "青科校园跑",
-  "version": "1.0.2",
-  "versionCode": 102,
+  "version": "1.0.3",
+  "versionCode": 103,
   "author": "fangzi2006",
   "description": "青科校园跑特供版（爱体育/爱跑步Run）：自动同步打卡点到腾讯地图，实时区分已打卡/已解锁/未解锁状态，支持沿道路跑步与悬浮球显隐",
   "appIds": ["wxfdec4683ede4b687"],
@@ -1217,10 +1217,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
   if (globalThis.__WAD_QUST_RUN_LOGIC__) return;
 
   var state = {
-    enabled: false,
+    enabled: true,
     watching: false,
     lastLoc: null,
-    listeners: []
+    listeners: [],
+    nativeWrappers: [],
+    pendingGetLocs: []
   };
 
   function buildPayload(loc, reqType) {
@@ -1235,6 +1237,26 @@ svg.leaflet-image-layer.leaflet-interactive path {
       horizontalAccuracy: typeof loc.accuracy === 'number' ? loc.accuracy : 5,
       errMsg: 'getLocation:ok'
     };
+  }
+
+  function flushPendingGetLocs(loc) {
+    if (!loc || state.pendingGetLocs.length === 0) return;
+    var queue = state.pendingGetLocs.slice();
+    state.pendingGetLocs = [];
+    for (var i = 0; i < queue.length; i++) {
+      var item = queue[i];
+      if (item.timer) {
+        clearTimeout(item.timer);
+        item.timer = null;
+      }
+      (function (opt) {
+        var res = buildPayload(loc, opt && opt.type);
+        setTimeout(function () {
+          try { opt && typeof opt.success === 'function' && opt.success(res); } catch (e) {}
+          try { opt && typeof opt.complete === 'function' && opt.complete(res); } catch (e) {}
+        }, 5);
+      })(item.opt);
+    }
   }
 
   function dispatchLocation(loc) {
@@ -1259,9 +1281,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
       state.enabled = !!(loc && loc.enabled);
       if (loc && typeof loc.gcjLat === 'number' && typeof loc.gcjLng === 'number') {
         state.lastLoc = loc;
+        if (state.enabled) {
+          flushPendingGetLocs(loc);
+        }
         dispatchLocation(loc);
       }
-      return { ok: true, watching: state.watching, listeners: state.listeners.length };
+      return { ok: true, watching: state.watching, listeners: state.listeners.length, hasLoc: !!state.lastLoc };
     },
     setEnabled: function (flag) {
       state.enabled = !!flag;
@@ -1338,12 +1363,31 @@ svg.leaflet-image-layer.leaflet-interactive path {
     hooked = true;
 
     wadLogic.hook(wx, 'getLocation', function (orig, opt) {
-      if (state.enabled && state.lastLoc) {
-        var res = buildPayload(state.lastLoc, opt && opt.type);
-        setTimeout(function () {
-          try { opt && typeof opt.success === 'function' && opt.success(res); } catch (e) {}
-          try { opt && typeof opt.complete === 'function' && opt.complete(res); } catch (e) {}
-        }, 5);
+      if (state.enabled) {
+        if (state.lastLoc) {
+          var res = buildPayload(state.lastLoc, opt && opt.type);
+          setTimeout(function () {
+            try { opt && typeof opt.success === 'function' && opt.success(res); } catch (e) {}
+            try { opt && typeof opt.complete === 'function' && opt.complete(res); } catch (e) {}
+          }, 5);
+          return;
+        }
+        // Cold-start race protection: wait briefly for background to push the initial virtual location
+        var ctx = this;
+        var restArgs = Array.prototype.slice.call(arguments, 1);
+        var pending = { opt: opt, orig: orig, ctx: ctx, args: restArgs, timer: null };
+        pending.timer = setTimeout(function () {
+          var idx = state.pendingGetLocs.indexOf(pending);
+          if (idx >= 0) state.pendingGetLocs.splice(idx, 1);
+          if (state.enabled && state.lastLoc) {
+            var res2 = buildPayload(state.lastLoc, opt && opt.type);
+            try { opt && typeof opt.success === 'function' && opt.success(res2); } catch (e) {}
+            try { opt && typeof opt.complete === 'function' && opt.complete(res2); } catch (e) {}
+          } else {
+            try { orig.apply(ctx, restArgs); } catch (e) {}
+          }
+        }, 5000);
+        state.pendingGetLocs.push(pending);
         return;
       }
       return orig.apply(this, Array.prototype.slice.call(arguments, 1));
@@ -1354,6 +1398,14 @@ svg.leaflet-image-layer.leaflet-interactive path {
         state.listeners.push(cb);
       }
       if (state.enabled) return;
+      if (typeof cb === 'function') {
+        var wrapper = function () {
+          if (state.enabled) return;
+          return cb.apply(this, arguments);
+        };
+        state.nativeWrappers.push({ cb: cb, wrapper: wrapper });
+        return orig.call(this, wrapper);
+      }
       return orig.apply(this, Array.prototype.slice.call(arguments, 1));
     });
 
@@ -1361,8 +1413,16 @@ svg.leaflet-image-layer.leaflet-interactive path {
       if (typeof cb === 'function') {
         var idx = state.listeners.indexOf(cb);
         if (idx >= 0) state.listeners.splice(idx, 1);
+        for (var i = state.nativeWrappers.length - 1; i >= 0; i--) {
+          if (state.nativeWrappers[i].cb === cb) {
+            var w = state.nativeWrappers[i].wrapper;
+            state.nativeWrappers.splice(i, 1);
+            try { orig.call(this, w); } catch (e) {}
+          }
+        }
       } else {
         state.listeners = [];
+        state.nativeWrappers = [];
       }
       return orig.apply(this, Array.prototype.slice.call(arguments, 1));
     });
@@ -1934,24 +1994,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
       var acc = Number((3.2 + Math.random() * 2.8).toFixed(1));
       var alt = Number((35 + (Math.random() - 0.5) * 1.6).toFixed(1));
 
-      if (enabled) {
-        var movedEnough = lastAppliedLat === null ||
-          Math.abs(gcjLat - lastAppliedLat) > 1e-6 ||
-          Math.abs(gcjLng - lastAppliedLng) > 1e-6;
-        if (movedEnough) {
-          try {
-            await wad.location.setMiniAppLocation({
-              latitude: gcjLat,
-              longitude: gcjLng,
-              coordType: 'gcj02',
-              appId: '*'
-            });
-            lastAppliedLat = gcjLat;
-            lastAppliedLng = gcjLng;
-          } catch (e) {}
-        }
-      }
-
       var payload = {
         enabled: !!enabled,
         gcjLat: gcjLat,
@@ -1963,10 +2005,40 @@ svg.leaflet-image-layer.leaflet-interactive path {
         accuracy: acc,
         altitude: alt
       };
-      try {
-        var expr = 'globalThis.__WAD_QUST_RUN_LOGIC__ && globalThis.__WAD_QUST_RUN_LOGIC__.update(' + JSON.stringify(payload) + ')';
-        await wad.runtime.logicRuntime.eval({ expression: expr });
-      } catch (e) {}
+
+      var tasks = [];
+      if (enabled) {
+        var movedEnough = lastAppliedLat === null ||
+          Math.abs(gcjLat - lastAppliedLat) > 1e-6 ||
+          Math.abs(gcjLng - lastAppliedLng) > 1e-6;
+        if (movedEnough) {
+          tasks.push((async function () {
+            try {
+              await wad.location.setMiniAppLocation({
+                latitude: gcjLat,
+                longitude: gcjLng,
+                coordType: 'gcj02',
+                appId: '*'
+              });
+              lastAppliedLat = gcjLat;
+              lastAppliedLng = gcjLng;
+            } catch (e) {}
+          })());
+        }
+      }
+
+      var logicOk = false;
+      tasks.push((async function () {
+        try {
+          var expr = '(function(){if(!globalThis.__WAD_QUST_RUN_LOGIC__||typeof wx==="undefined")return "";globalThis.__WAD_QUST_RUN_LOGIC__.update(' + JSON.stringify(payload) + ');return "OK";})()';
+          var res = await wad.runtime.logicRuntime.eval({ expression: expr });
+          var raw = res && (res.result !== undefined ? res.result : res.value);
+          if (raw === 'OK') logicOk = true;
+        } catch (e) {}
+      })());
+
+      await Promise.all(tasks);
+      return { ok: true, logicOk: logicOk };
     }
 
     return { push: push };
@@ -2034,7 +2106,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   // =========================================================================
   var state = {
     mode: 'idle',
-    mockEnabled: false,
+    mockEnabled: true,
     currentPos: null,
     speedMs: 2.78,
     currentSpeedMs: 0,
@@ -2056,9 +2128,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
 
   var generation = 0;
   var tickTimer = null;
+  var lastTickTs = 0;
+  var logicSynced = false;
   var panelOpen = false;
   var lastToggleAt = 0;
   var lastStatePushTs = 0;
+  var lastSentFabMode = '';
   var fabSyncBusy = false;
 
   async function saveCfg() {
@@ -2115,12 +2190,21 @@ svg.leaflet-image-layer.leaflet-interactive path {
     var now = Date.now();
     if (!force && now - lastStatePushTs < 250) return;
     lastStatePushTs = now;
-    try {
-      await wad.state.set('run', buildSnapshot());
-    } catch (e) {}
-    try {
-      await wad.message.send('render', 'ui:status', { mode: state.mode });
-    } catch (e) {}
+    var tasks = [];
+    tasks.push((async function () {
+      try {
+        await wad.state.set('run', buildSnapshot());
+      } catch (e) {}
+    })());
+    if (force || state.mode !== lastSentFabMode) {
+      lastSentFabMode = state.mode;
+      tasks.push((async function () {
+        try {
+          await wad.message.send('render', 'ui:status', { mode: state.mode });
+        } catch (e) {}
+      })());
+    }
+    await Promise.all(tasks);
   }
 
   function stopLoop() {
@@ -2243,22 +2327,29 @@ svg.leaflet-image-layer.leaflet-interactive path {
     fabSyncBusy = false;
   }
 
-  function scheduleTick(myGen) {
+  function scheduleTick(myGen, delayMs) {
     stopLoop();
+    var delay = typeof delayMs === 'number' ? Math.max(40, Math.round(delayMs)) : TICK_MS;
     tickTimer = setTimeout(function () {
       runTick(myGen);
-    }, TICK_MS);
+    }, delay);
   }
 
   async function runTick(myGen) {
     if (myGen !== generation || state.mode !== 'running') return;
+    var tickStart = Date.now();
+    var dtSec = lastTickTs > 0 ? (tickStart - lastTickTs) / 1000.0 : (TICK_MS / 1000.0);
+    if (!isFinite(dtSec) || dtSec < 0.05) dtSec = 0.05;
+    if (dtSec > 3.0) dtSec = 3.0;
+    lastTickTs = tickStart;
+
     if (!state.currentPos || state.routeIndex >= state.routePoints.length) {
       if (state.loopEnabled && state.routePoints.length >= 3) {
         state.lapCount++;
         state.routeIndex = 1;
         state.lastMsg = '循环第 ' + (state.lapCount + 1) + ' 圈 (' + Math.round(state.totalDistanceM) + 'm)';
         await publishState(true);
-        scheduleTick(myGen);
+        scheduleTick(myGen, Math.max(40, TICK_MS - (Date.now() - tickStart)));
         return;
       }
       state.mode = 'idle';
@@ -2269,7 +2360,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
       return;
     }
 
-    var dtSec = TICK_MS / 1000.0;
     var speedFactor = state.jitterEnabled ? (1.0 + (Math.random() - 0.5) * 0.10) : 1.0;
     var stepBudget = state.speedMs * speedFactor * dtSec;
     var cur = state.currentPos;
@@ -2292,10 +2382,10 @@ svg.leaflet-image-layer.leaflet-interactive path {
         continue;
       }
       brg = Coord.bearing(cur.lat, cur.lng, wp.lat, wp.lng);
-      if (dist <= stepBudget) {
+      if (dist <= stepBudget + 0.3) {
         cur = { lat: wp.lat, lng: wp.lng };
         moved += dist;
-        stepBudget -= dist;
+        stepBudget = Math.max(0, stepBudget - dist);
         state.routeIndex++;
         if (!state.loopEnabled) {
           while (state.targets.length > 0 && state.routeIndex > state.targets[0].endIdx) {
@@ -2325,15 +2415,16 @@ svg.leaflet-image-layer.leaflet-interactive path {
       outLng = jittered.lng;
     }
 
-    await LocationBridge.push(outLat, outLng, Math.max(0.2, state.currentSpeedMs), brg, state.mockEnabled);
-
     if (state.routeIndex >= state.routePoints.length) {
+      await LocationBridge.push(outLat, outLng, Math.max(0.2, state.currentSpeedMs), brg, state.mockEnabled);
       if (state.loopEnabled && state.routePoints.length >= 3) {
         state.lapCount++;
         state.routeIndex = 1;
         state.lastMsg = '循环第 ' + (state.lapCount + 1) + ' 圈 (' + Math.round(state.totalDistanceM) + 'm)';
         await publishState(true);
-        if (myGen === generation && state.mode === 'running') scheduleTick(myGen);
+        if (myGen === generation && state.mode === 'running') {
+          scheduleTick(myGen, Math.max(40, TICK_MS - (Date.now() - tickStart)));
+        }
         return;
       }
       state.mode = 'idle';
@@ -2350,9 +2441,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
       return;
     }
 
-    await publishState(false);
+    await Promise.all([
+      LocationBridge.push(outLat, outLng, Math.max(0.2, state.currentSpeedMs), brg, state.mockEnabled),
+      publishState(false)
+    ]);
     if (myGen === generation && state.mode === 'running') {
-      scheduleTick(myGen);
+      scheduleTick(myGen, Math.max(40, TICK_MS - (Date.now() - tickStart)));
     }
   }
 
@@ -2369,6 +2463,16 @@ svg.leaflet-image-layer.leaflet-interactive path {
     return state.currentPos;
   }
 
+  async function syncInitialMockLocation() {
+    if (!state.currentPos || !state.mockEnabled) return false;
+    var r = await LocationBridge.push(state.currentPos.lat, state.currentPos.lng, 0, state.bearingDeg, true);
+    if (r && r.logicOk) {
+      logicSynced = true;
+      return true;
+    }
+    return false;
+  }
+
   // Register ALL handlers & lifecycle hooks synchronously BEFORE await wad.ready()
   wad.message.on('ui:togglePanel', async function () {
     await doTogglePanel();
@@ -2378,6 +2482,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
     wad.lifecycle.pageSwitch(function () {
       syncFabVisiblePages();
       setTimeout(syncFabVisiblePages, 180);
+      if (!logicSynced && state.currentPos && state.mockEnabled) {
+        syncInitialMockLocation();
+      }
       setTimeout(function () { CheckpointSync.sync(false); }, 400);
     });
   }
@@ -2439,9 +2546,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
     state.lastMsg = (planned.source === 'straight' ? '直线跑步' : '沿道路开跑') + ' (' + Math.round(state.totalDistanceM) + 'm)';
 
     await LocationBridge.push(state.currentPos.lat, state.currentPos.lng, state.speedMs, state.bearingDeg, true);
+    logicSynced = true;
     await saveCfg();
     await publishState(true);
-    scheduleTick(myGen);
+    lastTickTs = Date.now();
+    scheduleTick(myGen, TICK_MS);
     return { ok: true, distanceM: Math.round(state.totalDistanceM), source: planned.source };
   });
 
@@ -2487,9 +2596,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
       state.lastMsg = (isStraight ? '第 1 段直线' : '第 1 段道路') + ' (' + Math.round(state.totalDistanceM) + 'm)';
 
       await LocationBridge.push(state.currentPos.lat, state.currentPos.lng, state.speedMs, state.bearingDeg, true);
+      logicSynced = true;
       await saveCfg();
       await publishState(true);
-      scheduleTick(myGenNew);
+      lastTickTs = Date.now();
+      scheduleTick(myGenNew, TICK_MS);
       return { ok: true, appended: true, count: 1, distanceM: Math.round(plan0.distanceM), straight: isStraight };
     }
 
@@ -2617,7 +2728,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
     state.mode = 'running';
     state.lastMsg = '继续跑步';
     await publishState(true);
-    scheduleTick(generation);
+    lastTickTs = Date.now();
+    scheduleTick(generation, TICK_MS);
     return { ok: true };
   });
 
@@ -2655,6 +2767,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
         var gcj = Coord.wgs84ToGcj02(sys.latitude, sys.longitude);
         if (state.mode === 'idle') {
           state.currentPos = gcj;
+          await LocationBridge.push(gcj.lat, gcj.lng, 0, state.bearingDeg, state.mockEnabled);
           await saveCfg();
           await publishState(true);
         }
@@ -2683,14 +2796,29 @@ svg.leaflet-image-layer.leaflet-interactive path {
   } catch (e) {}
 
   await ensureStartPos();
+  state.mockEnabled = true;
+  await syncInitialMockLocation();
+  if (!logicSynced) {
+    var initTries = 0;
+    var initSyncTimer = setInterval(async function () {
+      initTries++;
+      if (logicSynced || state.mode === 'running' || initTries > 40) {
+        clearInterval(initSyncTimer);
+        return;
+      }
+      await syncInitialMockLocation();
+    }, 200);
+  }
   await publishState(true);
 
   syncFabVisiblePages();
-  setInterval(syncFabVisiblePages, 1000);
+  setInterval(function () {
+    if (state.mode !== 'running') syncFabVisiblePages();
+  }, 3000);
 
-  // Continuously sync QUST checkpoints & status from MiniProgram (every 1.2s, publishes only on change)
+  // Continuously sync QUST checkpoints & status from MiniProgram (every 1.5s, publishes only on change)
   CheckpointSync.sync(true);
-  setInterval(function () { CheckpointSync.sync(false); }, 1200);
+  setInterval(function () { CheckpointSync.sync(false); }, 1500);
 })();
 </script>
 
