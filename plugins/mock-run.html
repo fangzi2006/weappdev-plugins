@@ -8,10 +8,10 @@
 {
   "package": "mock-run",
   "name": "虚拟定位跑步",
-  "version": "1.3.1",
-  "versionCode": 131,
+  "version": "1.4.0",
+  "versionCode": 140,
   "author": "fangzi2006",
-  "description": "腾讯地图点击沿道路自动规划跑步路线，支持开机即用虚拟定位、精准墙钟配速、实时平滑循环跑、独立设置页与极速悬浮球显隐",
+  "description": "腾讯地图点击沿道路自动规划跑步路线，支持开机即用虚拟定位、统一1~8m/s精准墙钟配速、常用路线保存与复用、实时平滑循环跑与独立设置页",
   "appIds": ["*"],
   "exportable": true
 }
@@ -1149,7 +1149,27 @@ svg.leaflet-image-layer.leaflet-interactive path {
     cursor: pointer;
     flex-shrink: 0;
   }
+  .cfg-action-btn.primary { background: #2563eb; border-color: #3b82f6; color: #fff; }
   .cfg-action-btn:active { background: #334155; }
+  .route-save-row { display: flex; gap: 6px; align-items: center; }
+  .route-name-inp {
+    flex: 1; min-width: 0; background: #1e293b; border: 1px solid #334155;
+    border-radius: 8px; color: #f8fafc; font-size: 12px; padding: 6px 9px;
+  }
+  .route-list { display: flex; flex-direction: column; gap: 6px; }
+  .route-empty { font-size: 11px; color: #64748b; text-align: center; padding: 6px 0; }
+  .route-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: #0b1220; border: 1px solid #1e293b; border-radius: 9px; padding: 7px 9px;
+  }
+  .route-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+  .route-title { font-size: 12px; font-weight: 700; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .route-sub { font-size: 10px; color: #94a3b8; }
+  .route-btns { display: flex; gap: 5px; flex-shrink: 0; }
+  .rt-btn { border: none; border-radius: 7px; padding: 5px 9px; font-size: 11px; font-weight: 700; cursor: pointer; color: #fff; }
+  .rt-btn.run { background: #059669; }
+  .rt-btn.del { background: #334155; color: #fca5a5; }
+  .rt-btn:active { opacity: 0.85; }
 
   @media (orientation: landscape) {
     .dock { padding: 6px 10px; gap: 5px; max-height: 46vh; }
@@ -1225,6 +1245,17 @@ svg.leaflet-image-layer.leaflet-interactive path {
     <span style="width:68px;"></span>
   </div>
   <div class="settings-body">
+    <div class="cfg-card">
+      <div class="cfg-card-title">我的常用路线（保存 / 复用）</div>
+      <div class="route-save-row">
+        <input id="inpRouteName" class="route-name-inp" type="text" maxlength="20" placeholder="路线名称（留空自动命名）">
+        <button id="btnSaveRoute" class="cfg-action-btn primary" type="button">保存当前</button>
+      </div>
+      <div id="routeList" class="route-list">
+        <div class="route-empty">暂无保存路线，先在地图规划路线后点击「保存当前」</div>
+      </div>
+    </div>
+
     <div class="cfg-card">
       <div class="cfg-card-title">跑步控制</div>
       <div class="cfg-item">
@@ -1687,6 +1718,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
 <script type="text/plain" data-hook="background">
 (async function () {
   var CFG_KEY = 'mock_run_cfg_v2';
+  var ROUTES_KEY = 'mock_run_routes_v1';
   var EARTH_R = 6371000.0;
   var TICK_MS = 500;
   var ARRIVAL_M = 1.5;
@@ -2073,6 +2105,41 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var lastSentFabMode = '';
   var fabSyncBusy = false;
 
+  var savedRoutes = [];
+  var lastPlannedCache = null;
+
+  async function persistRoutes() {
+    try {
+      await wad.localStorage.set(ROUTES_KEY, savedRoutes);
+    } catch (e) {}
+  }
+
+  function snapshotCurrentRouteForSave() {
+    if (state.baseRoutePoints.length >= 2) {
+      return {
+        baseRoutePoints: state.baseRoutePoints.slice(),
+        targets: state.targets.slice(),
+        loopAnchorPts: state.loopAnchorPts.slice(),
+        loopEnabled: !!state.loopEnabled,
+        distanceM: Math.round(state.totalDistanceM || Coord.polylineLength(state.routePoints.length >= 2 ? state.routePoints : state.baseRoutePoints))
+      };
+    }
+    return lastPlannedCache;
+  }
+
+  function buildSavedRoutesSummary() {
+    return savedRoutes.map(function (r) {
+      return {
+        id: r.id,
+        name: r.name,
+        distanceM: r.distanceM,
+        loopEnabled: !!r.loopEnabled,
+        pointCount: r.targets ? r.targets.length : 0,
+        createdAt: r.createdAt
+      };
+    });
+  }
+
   async function saveCfg() {
     try {
       await wad.localStorage.set(CFG_KEY, {
@@ -2109,6 +2176,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       bearingDeg: state.bearingDeg,
       jitterEnabled: state.jitterEnabled,
       loopEnabled: state.loopEnabled,
+      savedRoutes: buildSavedRoutesSummary(),
       lapCount: state.lapCount,
       routePoints: state.routePoints,
       routeIndex: state.routeIndex,
@@ -2291,6 +2359,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
         scheduleTick(myGen, Math.max(40, TICK_MS - (Date.now() - tickStart)));
         return;
       }
+      if (state.routePoints.length >= 2) {
+        lastPlannedCache = snapshotCurrentRouteForSave();
+      }
       state.mode = 'idle';
       state.currentSpeedMs = 0;
       state.lastMsg = '已到达终点';
@@ -2365,6 +2436,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
           scheduleTick(myGen, Math.max(40, TICK_MS - (Date.now() - tickStart)));
         }
         return;
+      }
+      if (state.routePoints.length >= 2) {
+        lastPlannedCache = snapshotCurrentRouteForSave();
       }
       state.mode = 'idle';
       state.currentSpeedMs = 0;
@@ -2575,6 +2649,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
     if (state.targets.length === 0) {
       generation++;
       stopLoop();
+      if (state.routePoints.length >= 2) {
+        lastPlannedCache = snapshotCurrentRouteForSave();
+      }
       state.mode = 'idle';
       state.currentSpeedMs = 0;
       state.baseRoutePoints = [];
@@ -2693,6 +2770,75 @@ svg.leaflet-image-layer.leaflet-interactive path {
     return { ok: true, loopEnabled: state.loopEnabled };
   });
 
+  wad.message.handle('route:save', async function (data) {
+    var snap = snapshotCurrentRouteForSave();
+    if (!snap || !snap.baseRoutePoints || snap.baseRoutePoints.length < 2) {
+      return { ok: false, error: '当前没有可保存的路线，请先在地图规划路线' };
+    }
+    var rawName = data && typeof data.name === 'string' ? data.name.trim() : '';
+    var name = rawName || ('路线 ' + (savedRoutes.length + 1) + ' (' + snap.distanceM + 'm)');
+    var item = {
+      id: 'rt_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+      name: name.slice(0, 24),
+      createdAt: Date.now(),
+      loopEnabled: !!snap.loopEnabled,
+      distanceM: snap.distanceM,
+      baseRoutePoints: snap.baseRoutePoints,
+      targets: snap.targets || [],
+      loopAnchorPts: snap.loopAnchorPts || []
+    };
+    savedRoutes.unshift(item);
+    if (savedRoutes.length > 20) savedRoutes = savedRoutes.slice(0, 20);
+    await persistRoutes();
+    await publishState(true);
+    return { ok: true, id: item.id, name: item.name };
+  });
+
+  wad.message.handle('route:delete', async function (data) {
+    var id = data && data.id;
+    if (!id) return { ok: false };
+    savedRoutes = savedRoutes.filter(function (r) { return r.id !== id; });
+    await persistRoutes();
+    await publishState(true);
+    return { ok: true };
+  });
+
+  wad.message.handle('route:loadAndRun', async function (data) {
+    var id = data && data.id;
+    var found = null;
+    for (var i = 0; i < savedRoutes.length; i++) {
+      if (savedRoutes[i].id === id) { found = savedRoutes[i]; break; }
+    }
+    if (!found || !found.baseRoutePoints || found.baseRoutePoints.length < 2) {
+      return { ok: false, error: '路线不存在或数据无效' };
+    }
+    var myGen = ++generation;
+    stopLoop();
+    state.mockEnabled = true;
+    state.loopEnabled = !!found.loopEnabled;
+    state.baseRoutePoints = found.baseRoutePoints.slice();
+    state.targets = (found.targets || []).slice();
+    state.loopAnchorPts = (found.loopAnchorPts || []).slice();
+    state.lapCount = 0;
+    state.walkedDistanceM = 0;
+    syncActiveRouteFromBase(false);
+    var startPt = state.routePoints[0];
+    state.currentPos = { lat: startPt.lat, lng: startPt.lng };
+    state.routeIndex = 1;
+    state.trail = [{ lat: startPt.lat, lng: startPt.lng }];
+    state.lastSource = 'saved';
+    state.mode = 'running';
+    state.lastMsg = '正在跑保存路线：' + found.name + ' (' + Math.round(state.totalDistanceM) + 'm)';
+
+    await LocationBridge.push(startPt.lat, startPt.lng, state.speedMs, state.bearingDeg, true);
+    logicSynced = true;
+    await saveCfg();
+    await publishState(true);
+    lastTickTs = Date.now();
+    scheduleTick(myGen, TICK_MS);
+    return { ok: true, name: found.name, distanceM: Math.round(state.totalDistanceM) };
+  });
+
   wad.message.handle('loc:real', async function () {
     try {
       var sys = await wad.location.getSystemRealLocation({ timeout: 3000 });
@@ -2729,6 +2875,10 @@ svg.leaflet-image-layer.leaflet-interactive path {
   } catch (e) {}
 
   await ensureStartPos();
+  try {
+    var sr = await wad.localStorage.get(ROUTES_KEY);
+    if (Array.isArray(sr)) savedRoutes = sr;
+  } catch (e) {}
   state.mockEnabled = true;
   await syncInitialMockLocation();
   if (!logicSynced) {
@@ -2833,6 +2983,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var elBtnPauseResume = document.getElementById('btnPauseResume');
   var elBtnUndo = document.getElementById('btnUndo');
   var elBtnClear = document.getElementById('btnClear');
+  var elInpRouteName = document.getElementById('inpRouteName');
+  var elBtnSaveRoute = document.getElementById('btnSaveRoute');
+  var elRouteList = document.getElementById('routeList');
   var elSwLoop = document.getElementById('swLoop');
   var elSwJitter = document.getElementById('swJitter');
   var elSegTileTx = document.getElementById('segTileTx');
@@ -2961,6 +3114,32 @@ svg.leaflet-image-layer.leaflet-interactive path {
     });
   }
 
+  function escHtml(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function renderSavedRoutes(list) {
+    if (!Array.isArray(list) || list.length === 0) {
+      elRouteList.innerHTML = '<div class="route-empty">暂无保存路线，先在地图规划路线后点击「保存当前」</div>';
+      return;
+    }
+    var html = '';
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      html += '<div class="route-row">' +
+        '<div class="route-meta">' +
+          '<div class="route-title">' + escHtml(r.name) + '</div>' +
+          '<div class="route-sub">' + formatDist(r.distanceM || 0) + (r.loopEnabled ? ' · 循环闭环' : '') + ' · ' + (r.pointCount || 0) + '个目标点</div>' +
+        '</div>' +
+        '<div class="route-btns">' +
+          '<button class="rt-btn run" data-act="run" data-id="' + escHtml(r.id) + '">开跑</button>' +
+          '<button class="rt-btn del" data-act="del" data-id="' + escHtml(r.id) + '">删</button>' +
+        '</div>' +
+      '</div>';
+    }
+    elRouteList.innerHTML = html;
+  }
+
   function renderState(s) {
     if (!s) return;
     latestSnap = s;
@@ -2991,6 +3170,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     elBtnClear.disabled = !hasTargets && !isActive && s.mode !== 'planning';
     elSwLoop.className = 'switch' + (s.loopEnabled ? ' on' : '');
     elSwJitter.className = 'switch' + (s.jitterEnabled ? ' on' : '');
+    renderSavedRoutes(s.savedRoutes || []);
 
     if (!map) return;
 
@@ -3162,6 +3342,35 @@ svg.leaflet-image-layer.leaflet-interactive path {
     showToast('已清空全部目标点');
   };
 
+  elBtnSaveRoute.onclick = async function () {
+    var name = (elInpRouteName.value || '').trim();
+    var r = await wad.message.callBackground('route:save', { name: name });
+    if (r && r.ok) {
+      elInpRouteName.value = '';
+      showToast('已保存路线：' + r.name);
+    } else {
+      showToast((r && r.error) || '保存失败');
+    }
+  };
+  elRouteList.onclick = async function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('.rt-btn') : null;
+    if (!btn) return;
+    var act = btn.getAttribute('data-act');
+    var id = btn.getAttribute('data-id');
+    if (!id) return;
+    if (act === 'run') {
+      var r = await wad.message.callBackground('route:loadAndRun', { id: id });
+      if (r && r.ok) {
+        elSettingsView.classList.remove('open');
+        showToast('开始跑路线：' + r.name);
+      } else {
+        showToast((r && r.error) || '加载失败');
+      }
+    } else if (act === 'del') {
+      await wad.message.callBackground('route:delete', { id: id });
+      showToast('已删除保存的路线');
+    }
+  };
   elSwLoop.onclick = function () {
     var next = !(latestSnap && latestSnap.loopEnabled);
     wad.message.callBackground('cfg:loop', { enabled: next });
