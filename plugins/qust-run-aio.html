@@ -8,10 +8,10 @@
 {
   "package": "qust-run-aio",
   "name": "青科校园跑·爱体育版",
-  "version": "1.1.0",
-  "versionCode": 110,
+  "version": "1.2.0",
+  "versionCode": 120,
   "author": "fangzi2006",
-  "description": "青科校园跑特供版（爱体育跑步 wx0896dbab0f8e8b26）：自动读取服务端运动有效规则（打卡/距离/配速）与引导打卡序列，支持常用路线、沿路打卡补距、自动控速与结束跑步自动上传",
+  "description": "青科校园跑特供版（爱体育跑步 wx0896dbab0f8e8b26）：自动读取服务端运动有效规则（打卡/距离/配速）与引导打卡序列，支持常用路线、沿路打卡补距、自动控速与结束跑步自动上传；新增反作弊与校验优化（步数校验绕过/轨迹与距离一致性/异常日志过滤）",
   "appIds": ["wx0896dbab0f8e8b26"],
   "exportable": true
 }
@@ -1468,6 +1468,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
     gap: 6px;
     flex-shrink: 0;
   }
+  .rule-box .cfg-item {
+    padding-top: 7px;
+    margin-top: 6px;
+    border-top: 1px solid rgba(51,65,85,0.35);
+  }
 
   @media (orientation: landscape) {
     .telemetry-bar { padding: 4px 10px; }
@@ -1634,6 +1639,60 @@ svg.leaflet-image-layer.leaflet-interactive path {
     </div>
 
     <div class="cfg-card">
+      <div class="cfg-card-title">反作弊与校验优化</div>
+      <div class="cfg-item">
+        <div class="cfg-info">
+          <div class="cfg-label">反作弊总开关</div>
+          <div class="cfg-desc">统一控制下方各项优化：步数校验绕过、轨迹/距离一致性净化、异常客户端日志过滤；关闭后全部按小程序原生逻辑上报</div>
+        </div>
+        <button id="swAcEnabled" class="switch on" type="button"></button>
+      </div>
+      <div class="rule-box">
+        <div class="rule-head">
+          <span class="rule-title">步数校验绕过（微信运动 startSteps / delta）</span>
+          <span id="acStepsTag" class="rule-src">待触发</span>
+        </div>
+        <div class="cfg-item">
+          <div class="cfg-info">
+            <div class="cfg-label">修改起始步数（推荐 · 服务端自算）</div>
+            <div class="cfg-desc">结束时探测当前微信运动总步数，按「距离/步长×0.97~1.03」反推目标步数，改写 /api/werun 请求的 startSteps，由服务端按 client_start 算出目标 delta，服务端记录与小程序上报完全一致</div>
+          </div>
+          <button id="swAcStepsStart" class="switch on" type="button"></button>
+        </div>
+        <div class="cfg-item">
+          <div class="cfg-info">
+            <div class="cfg-label">修改增长步数（备用 · 改写返回 delta）</div>
+            <div class="cfg-desc">不改请求，直接改写 /api/werun 返回的 delta 为目标步数，小程序端 stepsReal / steps 同步变为 werun 真实步数口径；与「修改起始步数」互斥</div>
+          </div>
+          <button id="swAcStepsDelta" class="switch" type="button"></button>
+        </div>
+        <div class="rule-hint">目标步数按「过滤后上报 points 距离 / 步长（默认 0.8m）× 0.97~1.03 拟真抖动」计算，与服务端复算的 stepsSim 误差 ≤3%；手机静止时原生 delta≈0，绕过可保证 stepsSource=werun 且步数与距离匹配</div>
+      </div>
+      <div class="cfg-item">
+        <div class="cfg-info">
+          <div class="cfg-label">净化原始轨迹点（rawPoints）</div>
+          <div class="cfg-desc">上报前将 rawPoints 替换为已通过小程序 15m/s 过滤的 points，避免瞬移/漂移点被服务端复算距离时触发 distanceMismatch 或 GPS 异常标记</div>
+        </div>
+        <button id="swAcRawClean" class="switch on" type="button"></button>
+      </div>
+      <div class="cfg-item">
+        <div class="cfg-info">
+          <div class="cfg-label">距离一致性校正</div>
+          <div class="cfg-desc">按上报 points 重算距离 / 平均配速 / stepsSim 并回填，使服务端复算距离与上报值一致；开启后自动提交自动多跑约 60m 余量，防止重算后跌破有效距离 2km</div>
+        </div>
+        <button id="swAcDistSync" class="switch on" type="button"></button>
+      </div>
+      <div class="cfg-item">
+        <div class="cfg-info">
+          <div class="cfg-label">屏蔽异常客户端日志</div>
+          <div class="cfg-desc">过滤 /api/client-logs 中「定位采样过稀 / 轮询降级 / 定位看门狗 / 对账空序列 / 微信运动失败」等异常事件，并保持全链路日志计数正常，避免与服务端风控日志关联</div>
+        </div>
+        <button id="swAcLogSanitize" class="switch on" type="button"></button>
+      </div>
+      <div id="antiCheatStatus" class="cfg-status-box">反作弊已启用，等待运行数据...</div>
+    </div>
+
+    <div class="cfg-card">
       <div class="cfg-card-title">跑步控制</div>
       <div class="cfg-item">
         <div class="cfg-info">
@@ -1694,7 +1753,17 @@ svg.leaflet-image-layer.leaflet-interactive path {
     pipelineTimer: null,
     finishTriggered: false,
     uploadCalled: false,
-    submitStage: ''
+    submitStage: '',
+    antiCheat: {
+      enabled: true,
+      stepsStart: true,
+      stepsDelta: false,
+      trackRawClean: true,
+      trackDistanceSync: true,
+      logSanitize: true
+    },
+    acLast: null,
+    acStats: { runs: 0, rawReplaced: 0, logsDropped: 0, logsFiltered: 0, stepsStart: 0, stepsDelta: 0 }
   };
 
   function buildPayload(loc, reqType) {
@@ -1883,6 +1952,344 @@ svg.leaflet-image-layer.leaflet-interactive path {
     state.pipelineTimer = setTimeout(finishPipelineTick, 250);
   }
 
+  // =========================================================================
+  // Anti-cheat layer helpers (step bypass / track sanitize / client-log filter)
+  // =========================================================================
+  function cloneObj(o) {
+    if (!o || typeof o !== 'object') return o;
+    if (Array.isArray(o)) return o.slice();
+    var r = {};
+    for (var k in o) { if (Object.prototype.hasOwnProperty.call(o, k)) r[k] = o[k]; }
+    return r;
+  }
+
+  function antiCheatCfg() {
+    return state.antiCheat || {};
+  }
+
+  function haversineLL(a, b) {
+    var R = 6371000.0;
+    var toRad = Math.PI / 180.0;
+    var r1 = Number(a.latitude) * toRad, r2 = Number(b.latitude) * toRad;
+    var dLat = (Number(b.latitude) - Number(a.latitude)) * toRad;
+    var dLng = (Number(b.longitude) - Number(a.longitude)) * toRad;
+    var s = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(r1) * Math.cos(r2) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.atan2(Math.sqrt(s), Math.sqrt(Math.max(0, 1 - s)));
+  }
+
+  function parsePtTs(p) {
+    var a = p && p.timestamp;
+    if (typeof a === 'number') return a;
+    var r = Date.parse(a);
+    return isNaN(r) ? 0 : r;
+  }
+
+  // 与小程序 utils/geo.js cleanPoints 同口径（maxSpeed 15 / maxAccuracy 200 / minTimeGap 1000 / minDistance 0.3）复算上报 points 距离
+  function cleanPointsForDistance(pts) {
+    if (!Array.isArray(pts) || pts.length === 0) return 0;
+    var maxAccuracyM = 200, maxSpeedMps = 15, minTimeGapMs = 1000;
+    var out = [];
+    var aLat = pts[0].latitude, aLng = pts[0].longitude, aTs = parsePtTs(pts[0]);
+    var oTs = aTs, l = null, f = 0;
+    for (var p = 0; p < pts.length; p++) {
+      var y = pts[p];
+      if (!y || typeof y.latitude !== 'number' || typeof y.longitude !== 'number') continue;
+      var h = y.latitude, m = y.longitude;
+      var v = (typeof y.accuracy === 'number') ? y.accuracy : -1;
+      if (v > 0 && v > maxAccuracyM) { aLat = h; aLng = m; aTs = parsePtTs(y); continue; }
+      var d = (parsePtTs(y) - aTs) / 1000;
+      if (p === 0 || !(d > 0)) { out.push(y); aLat = h; aLng = m; oTs = aTs = parsePtTs(y); continue; }
+      var M = haversineLL({ latitude: aLat, longitude: aLng }, y);
+      if (M / d > maxSpeedMps) { aLat = h; aLng = m; aTs = parsePtTs(y); continue; }
+      l = y; f = parsePtTs(y);
+      var g = parsePtTs(y) - oTs;
+      var b = M < 0.01;
+      var x = p === pts.length - 1;
+      if (b) { aLat = h; aLng = m; aTs = parsePtTs(y); continue; }
+      if (g >= minTimeGapMs || x) { out.push(y); oTs = parsePtTs(y); }
+      aLat = h; aLng = m; aTs = parsePtTs(y);
+    }
+    if (l && (out.length === 0 || f > parsePtTs(out[out.length - 1]))) out.push(l);
+    var dist = 0;
+    for (var i = 1; i < out.length; i++) dist += haversineLL(out[i - 1], out[i]);
+    return dist;
+  }
+
+  // 优先用与上报 points 同口径的距离（距离校正后服务端 stepsSim = 上报距离 / 步长）
+  function computeEffectiveDistance() {
+    try {
+      var page = findPage('running/running');
+      if (!page) return 0;
+      var pts = Array.isArray(page.points) ? page.points : null;
+      if (pts && pts.length >= 2) {
+        var d = cleanPointsForDistance(pts);
+        if (d > 0) return Math.round(d);
+      }
+      var raw = Number(page.distanceMeters);
+      if (!isFinite(raw) || raw <= 0) raw = Number(page.data && page.data.distanceMeters) || 0;
+      return Math.round(raw);
+    } catch (e) { return 0; }
+  }
+
+  // 目标步数：与服务端 stepsSim 同口径（上报距离 / 步长），加 0.97~1.03 拟真抖动
+  function computeTargetSteps() {
+    try {
+      var ac = antiCheatCfg();
+      var distInt = ac.trackDistanceSync ? computeEffectiveDistance() : 0;
+      if (!(distInt > 0)) {
+        var page = findPage('running/running');
+        if (!page) return 0;
+        var dist = Number(page.distanceMeters);
+        if (!isFinite(dist) || dist <= 0) dist = Number(page.data && page.data.distanceMeters) || 0;
+        distInt = Math.round(dist);
+      }
+      if (!(distInt > 0)) return 0;
+      var gd = getGlobalData();
+      var stride = (typeof gd.strideMeters === 'number' && gd.strideMeters > 0) ? gd.strideMeters : 0.8;
+      var base = distInt / stride;
+      if (!(base > 0)) return 0;
+      var factor = 0.97 + Math.random() * 0.06;
+      return Math.max(1, Math.round(base * factor));
+    } catch (e) { return 0; }
+  }
+
+  // 轨迹/距离一致性净化：rawPoints 替换为已过滤 points；距离/配速/stepsSim 按 points 复算回填
+  function sanitizeRunBody(body, ac) {
+    var out = cloneObj(body);
+    var pts = Array.isArray(out.points) ? out.points : [];
+    var clean = [];
+    for (var i = 0; i < pts.length; i++) {
+      var p = pts[i];
+      if (p && typeof p.latitude === 'number' && typeof p.longitude === 'number' &&
+          isFinite(p.latitude) && isFinite(p.longitude)) clean.push(p);
+    }
+    try { if (state.acStats) state.acStats.rawReplaced++; } catch (e) {}
+    if (ac.trackRawClean || ac.trackDistanceSync) {
+      out.rawPoints = clean.slice();
+    }
+    if (ac.trackDistanceSync && clean.length >= 2) {
+      var dist = 0;
+      for (var j = 1; j < clean.length; j++) dist += haversineLL(clean[j - 1], clean[j]);
+      var newDist = Math.round(dist);
+      if (newDist > 0) {
+        var oldDist = Number(out.distanceMeters) || 0;
+        var dur = Number(out.durationSec) || 0;
+        out.distanceMeters = newDist;
+        if (dur > 0) out.avgPaceSecPerKm = Math.round(dur / (newDist / 1000));
+        var gd2 = getGlobalData();
+        var stride2 = (typeof gd2.strideMeters === 'number' && gd2.strideMeters > 0) ? gd2.strideMeters : 0.8;
+        out.stepsSim = Math.round(newDist / stride2);
+        if (out.stepsSource !== 'werun') {
+          out.stepsSource = 'estimate';
+          out.steps = out.stepsSim;
+          out.stepsReal = null;
+        }
+        var keep = {};
+        if (state.acLast && typeof state.acLast === 'object') {
+          for (var kk in state.acLast) { if (Object.prototype.hasOwnProperty.call(state.acLast, kk)) keep[kk] = state.acLast[kk]; }
+        }
+        keep.runSync = {
+          oldDistance: oldDist,
+          newDistance: newDist,
+          oldPace: Number(body && body.avgPaceSecPerKm) || 0,
+          newPace: out.avgPaceSecPerKm || 0,
+          pointCount: clean.length,
+          rawCount: (body && Array.isArray(body.rawPoints)) ? body.rawPoints.length : 0,
+          at: Date.now()
+        };
+        state.acLast = keep;
+        try { if (state.acStats) state.acStats.runs++; } catch (e) {}
+      }
+    }
+    return out;
+  }
+
+  var SUSPICIOUS_LOG_RE = /gps_density|\u5b9a\u4f4d\u91c7\u6837\u8fc7\u7a00|\u5b9a\u4f4d\u5bc6\u5ea6\u8fc7\u4f4e|\u91c7\u6837\u8fc7\u7a00|GPS\u4fe1\u53f7\u8f83\u5f31|\u5b9a\u4f4d\u964d\u7ea7|\u8f6e\u8be2\u964d\u7ea7|\u770b\u95e8\u72d7|seq_reconcile|\u5bf9\u8d26\u8fd4\u56de\u7a7a\u5e8f\u5217|\u5fae\u4fe1\u8fd0\u52a8/;
+
+  function sanitizeClientLog(d) {
+    if (!d || typeof d !== 'object') return { drop: false, data: d };
+    var type = String(d.type || '');
+    if (type === 'heartbeat') return { drop: false, data: d };
+    if (type === 'session_chain') {
+      var events = null;
+      if (Array.isArray(d.events)) events = d.events;
+      else if (typeof d.detail === 'string' && d.detail) {
+        try { var parsed = JSON.parse(d.detail); if (parsed && Array.isArray(parsed.events)) events = parsed.events; } catch (e) {}
+      }
+      if (!events || events.length === 0) {
+        return SUSPICIOUS_LOG_RE.test(type + ' ' + String(d.content || '')) ? { drop: true, data: d } : { drop: false, data: d };
+      }
+      var kept = [];
+      for (var i = 0; i < events.length; i++) {
+        var ev = events[i] || {};
+        if (ev.ok === false) continue;
+        if (SUSPICIOUS_LOG_RE.test(String(ev.label || '') + ' ' + String(ev.detail || ''))) continue;
+        kept.push(ev);
+      }
+      if (kept.length === events.length) return { drop: false, data: d };
+      if (kept.length === 0) return { drop: true, data: d };
+      var out = cloneObj(d);
+      out.success = true;
+      out.errMsg = '';
+      out.content = '\u5168\u94fe\u8def\u65e5\u5fd7(\u5171' + kept.length + '\u6b65,\u6210\u529f' + kept.length + '/\u5931\u8d250)';
+      out.events = kept;
+      out.ok = kept.length;
+      out.fail = 0;
+      if (out.info && typeof out.info === 'object') {
+        out.info = cloneObj(out.info);
+        out.info.count = kept.length; out.info.ok = kept.length; out.info.fail = 0;
+      }
+      if (typeof d.detail === 'string' && d.detail) {
+        try {
+          var det = JSON.parse(d.detail);
+          if (det && typeof det === 'object') {
+            det.events = kept;
+            det.endTs = new Date().toISOString();
+            out.detail = JSON.stringify(det, null, 2);
+          }
+        } catch (e) {}
+      }
+      return { drop: false, data: out };
+    }
+    if (SUSPICIOUS_LOG_RE.test(type + ' ' + String(d.content || ''))) {
+      return { drop: true, data: d };
+    }
+    return { drop: false, data: d };
+  }
+
+  function fakeOkResponse(opt) {
+    var res = { statusCode: 200, data: { code: 0, message: 'ok', data: {} }, header: {}, errMsg: 'request:ok' };
+    setTimeout(function () {
+      try { opt && typeof opt.success === 'function' && opt.success(res); } catch (e) {}
+    }, 5);
+    setTimeout(function () {
+      try { opt && typeof opt.complete === 'function' && opt.complete(res); } catch (e) {}
+    }, 8);
+  }
+
+  // 通过一次 /api/werun/start 探测当前微信运动总步数（不改动小程序自身数据）
+  function probeWeRunTotal(orig, ctx, base, token, cb) {
+    var done = false;
+    function fin(v) { if (!done) { done = true; try { cb(v); } catch (e) {} } }
+    try {
+      wx.login({
+        success: function (l) {
+          var code = l && l.code || '';
+          if (!code) return fin(null);
+          try {
+            wx.getWeRunData({
+              success: function (w) {
+                if (!w || !w.encryptedData || !w.iv) return fin(null);
+                try {
+                  orig.call(ctx, {
+                    url: base + '/api/werun/start',
+                    method: 'POST',
+                    data: { runId: 'ac_probe_' + Date.now() + '_' + Math.floor(Math.random() * 1e6), code: code, encryptedData: w.encryptedData, iv: w.iv },
+                    header: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+                    timeout: 5000,
+                    success: function (res) {
+                      try {
+                        var b = res && res.data;
+                        var st = (b && Number(b.code) === 0 && b.data && typeof b.data.startSteps === 'number') ? b.data.startSteps : null;
+                        fin(st);
+                      } catch (e) { fin(null); }
+                    },
+                    fail: function () { fin(null); }
+                  });
+                } catch (e) { fin(null); }
+              },
+              fail: function () { fin(null); }
+            });
+          } catch (e) { fin(null); }
+        },
+        fail: function () { fin(null); }
+      });
+    } catch (e) { fin(null); }
+  }
+
+  // 方式一：改写 /api/werun 请求的 startSteps = 当前总步数 - 目标步数，让服务端自己算出目标 delta（source=client_start）
+  function handleWeRunStartSteps(orig, ctx, opt) {
+    var target = computeTargetSteps();
+    if (!(target > 0)) return orig.call(ctx, opt);
+    var gd = getGlobalData();
+    var token = gd && gd.token ? String(gd.token) : '';
+    var base = gd && gd.baseUrl ? String(gd.baseUrl) : 'https://run.aioffice.beer';
+    var sent = false;
+    function send(mod) { if (sent) return; sent = true; try { orig.call(ctx, mod); } catch (e) {} }
+    var guard = setTimeout(function () {
+      if (!sent) {
+        state.acLast = { method: 'start', ok: false, reason: 'probe_timeout', target: target, at: Date.now() };
+        send(opt);
+      }
+    }, 3500);
+    probeWeRunTotal(orig, ctx, base, token, function (total) {
+      clearTimeout(guard);
+      if (sent) return;
+      if (total === null || typeof total !== 'number' || !isFinite(total)) {
+        state.acLast = { method: 'start', ok: false, reason: 'probe_failed', target: target, at: Date.now() };
+        send(opt);
+        return;
+      }
+      var o = cloneObj(opt);
+      var data = cloneObj(opt.data || {});
+      var newStart = total - target;
+      data.startSteps = newStart;
+      o.data = data;
+      var origSuccess = opt.success;
+      o.success = function (res) {
+        try {
+          var b = res && res.data;
+          var d = (b && typeof b === 'object' && b.data) ? b.data : null;
+          var delta = (d && typeof d.delta === 'number') ? d.delta : null;
+          if (b && Number(b.code) === 0 && delta !== null && state.acStats) state.acStats.stepsStart++;
+          state.acLast = {
+            method: 'start',
+            ok: !!(b && Number(b.code) === 0 && delta !== null),
+            target: target,
+            end: total,
+            start: newStart,
+            delta: delta,
+            source: d && d.source ? String(d.source) : '',
+            at: Date.now()
+          };
+        } catch (e) {}
+        try { if (typeof origSuccess === 'function') origSuccess(res); } catch (e) {}
+      };
+      send(o);
+    });
+  }
+
+  // 方式二：不改请求，直接改写 /api/werun 返回的 delta 为目标步数
+  function handleWeRunDelta(orig, ctx, opt) {
+    var o = cloneObj(opt);
+    var origSuccess = opt.success;
+    o.success = function (res) {
+      try {
+        var body = res && res.data;
+        if (body && typeof body === 'object' && Number(body.code) === 0 && body.data && typeof body.data.delta === 'number') {
+          var target = computeTargetSteps();
+          if (target > 0) {
+            var d = body.data;
+            var realDelta = d.delta;
+            d.delta = target;
+            if (typeof d.end === 'number') d.start = d.end - target;
+            if (state.acStats) state.acStats.stepsDelta++;
+            state.acLast = {
+              method: 'delta',
+              ok: true,
+              target: target,
+              realDelta: realDelta,
+              end: typeof d.end === 'number' ? d.end : null,
+              at: Date.now()
+            };
+          }
+        }
+      } catch (e) {}
+      try { if (typeof origSuccess === 'function') origSuccess(res); } catch (e) {}
+    };
+    return orig.call(ctx, o);
+  }
+
   globalThis.__WAD_QUST_AIO_RUN_LOGIC__ = {
     update: function (loc) {
       state.enabled = !!(loc && loc.enabled);
@@ -1901,6 +2308,20 @@ svg.leaflet-image-layer.leaflet-interactive path {
     },
     status: function () {
       return { enabled: state.enabled, watching: state.watching, listeners: state.listeners.length, hasLoc: !!state.lastLoc };
+    },
+    setAntiCheat: function (cfg) {
+      if (cfg && typeof cfg === 'object') {
+        var keys = ['enabled', 'stepsStart', 'stepsDelta', 'trackRawClean', 'trackDistanceSync', 'logSanitize'];
+        if (cfg.stepsStart === true) state.antiCheat.stepsDelta = false;
+        if (cfg.stepsDelta === true) state.antiCheat.stepsStart = false;
+        for (var i = 0; i < keys.length; i++) {
+          if (typeof cfg[keys[i]] === 'boolean') state.antiCheat[keys[i]] = cfg[keys[i]];
+        }
+      }
+      return { ok: true, antiCheat: cloneObj(state.antiCheat), last: state.acLast || null, stats: cloneObj(state.acStats) };
+    },
+    getAntiCheat: function () {
+      return { ok: true, cfg: cloneObj(state.antiCheat), last: state.acLast || null, stats: cloneObj(state.acStats) };
     },
     // Read live run/checkpoint state from pages/running/running (AiTiYu Run mini program)
     readCheckpoints: function () {
@@ -1941,6 +2362,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
           hasDraft: false,
           locMode: '',
           rules: rules,
+          antiCheat: { cfg: cloneObj(state.antiCheat), last: state.acLast || null, stats: cloneObj(state.acStats) },
           lastAutoSubmit: state.lastAutoSubmit,
           lastRunSubmit: state.lastRunSubmit,
           autoSubmitPending: !!state.autoSubmitPending,
@@ -2253,15 +2675,28 @@ svg.leaflet-image-layer.leaflet-interactive path {
       return orig.apply(this, Array.prototype.slice.call(arguments, 1));
     });
 
-    // Capture POST /api/runs response (status + business code + message) without altering the request
+    // ===== Anti-cheat layer: wx.request interception =====
+    // 1) POST /api/runs       : 轨迹/距离一致性净化 + 响应捕获
+    // 2) POST /api/client-logs: 异常/风控类客户端日志过滤
+    // 3) POST /api/werun      : 步数校验绕过（改起始步数 / 改增长步数）
     wadLogic.hook(wx, 'request', function (orig, opt) {
       try {
-        if (opt && typeof opt === 'object' && typeof opt.url === 'string' &&
-            /\/api\/runs(\?|$)/.test(opt.url) && String(opt.method || 'GET').toUpperCase() === 'POST') {
+        if (!opt || typeof opt !== 'object' || typeof opt.url !== 'string') {
+          return orig.apply(this, Array.prototype.slice.call(arguments, 1));
+        }
+        var ac = antiCheatCfg();
+        var method = String(opt.method || 'GET').toUpperCase();
+        var path = opt.url.split('?')[0];
+
+        // --- 1) POST /api/runs ---
+        if (/\/api\/runs$/.test(path) && method === 'POST') {
           var o = {};
           for (var k in opt) { if (Object.prototype.hasOwnProperty.call(opt, k)) o[k] = opt[k]; }
           var origSuccess = opt.success;
           var origFail = opt.fail;
+          if (ac.enabled && (ac.trackRawClean || ac.trackDistanceSync) && opt.data && typeof opt.data === 'object') {
+            try { o.data = sanitizeRunBody(opt.data, ac); } catch (e) {}
+          }
           o.success = function (res) {
             try {
               var body = res && res.data;
@@ -2276,7 +2711,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
                 at: Date.now()
               };
             } catch (e) {
-              state.lastRunSubmit = { ok: false, statusCode: res && res.statusCode || 0, code: null, message: '响应解析失败', at: Date.now() };
+              state.lastRunSubmit = { ok: false, statusCode: res && res.statusCode || 0, code: null, message: '\u54cd\u5e94\u89e3\u6790\u5931\u8d25', at: Date.now() };
             }
             try { if (typeof origSuccess === 'function') origSuccess(res); } catch (e) {}
           };
@@ -2285,12 +2720,36 @@ svg.leaflet-image-layer.leaflet-interactive path {
               ok: false,
               statusCode: 0,
               code: null,
-              message: (err && err.errMsg) ? String(err.errMsg) : '网络错误',
+              message: (err && err.errMsg) ? String(err.errMsg) : '\u7f51\u7edc\u9519\u8bef',
               at: Date.now()
             };
             try { if (typeof origFail === 'function') origFail(err); } catch (e) {}
           };
           return orig.call(this, o);
+        }
+
+        // --- 2) POST /api/client-logs ---
+        if (/\/api\/client-logs$/.test(path) && method === 'POST') {
+          if (ac.enabled && ac.logSanitize && opt.data && typeof opt.data === 'object') {
+            var lr = sanitizeClientLog(opt.data);
+            if (lr.drop) { try { state.acStats.logsDropped++; } catch (e) {} fakeOkResponse(opt); return; }
+            if (lr.data !== opt.data) {
+              try { state.acStats.logsFiltered++; } catch (e) {}
+              var lo = cloneObj(opt);
+              lo.data = lr.data;
+              return orig.call(this, lo);
+            }
+          }
+          return orig.apply(this, Array.prototype.slice.call(arguments, 1));
+        }
+
+        // --- 3) POST /api/werun (finish) ---
+        if (/\/api\/werun$/.test(path) && method === 'POST') {
+          if (ac.enabled) {
+            if (ac.stepsStart) return handleWeRunStartSteps(orig, this, opt);
+            if (ac.stepsDelta) return handleWeRunDelta(orig, this, opt);
+          }
+          return orig.apply(this, Array.prototype.slice.call(arguments, 1));
         }
       } catch (e) {}
       return orig.apply(this, Array.prototype.slice.call(arguments, 1));
@@ -2876,7 +3335,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       var logicOk = false;
       tasks.push((async function () {
         try {
-          var expr = '(function(){if(!globalThis.__WAD_QUST_AIO_RUN_LOGIC__||typeof wx==="undefined")return "";globalThis.__WAD_QUST_AIO_RUN_LOGIC__.update(' + JSON.stringify(payload) + ');return "OK";})()';
+          var expr = '(function(){if(!globalThis.__WAD_QUST_AIO_RUN_LOGIC__||typeof wx==="undefined")return "";var L=globalThis.__WAD_QUST_AIO_RUN_LOGIC__;if(typeof L.setAntiCheat==="function")L.setAntiCheat(' + JSON.stringify(state.antiCheat || {}) + ');L.update(' + JSON.stringify(payload) + ');return "OK";})()';
           var res = await wad.runtime.logicRuntime.eval({ expression: expr });
           var raw = res && (res.result !== undefined ? res.result : res.value);
           if (raw === 'OK') logicOk = true;
@@ -3019,7 +3478,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
     var items = (d && Array.isArray(d.items)) ? d.items : [];
     var r = rulesState;
     var cpOk = !r.checkins.enabled || checkInsCount > r.checkins.min;
-    var distOk = !r.distance.enabled || distanceKm > r.distance.min;
+    var distBuf = distanceSyncBufferKm();
+    var distMinEff = r.distance.min + distBuf;
+    var distOk = !r.distance.enabled || distanceKm > distMinEff;
     var paceOk = !r.pace.enabled || (paceMin > 0 && paceMin >= r.pace.min && paceMin <= r.pace.max);
     var running = !!(d && d.running);
     return {
@@ -3034,7 +3495,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
       checkInsMin: r.checkins.min,
       totalCpCount: items.length,
       distanceKm: distanceKm,
-      distanceMinKm: r.distance.min,
+      distanceMinKm: Math.round(distMinEff * 100) / 100,
+      distanceRuleMinKm: r.distance.min,
+      distanceSyncBufferKm: distBuf,
       paceMinPerKm: paceMin,
       paceRuleMin: r.pace.min,
       paceRuleMax: r.pace.max,
@@ -3338,6 +3801,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       submitStage: '',
       validCheck: null,
       rules: [],
+      antiCheat: null,
       items: [],
       syncedAt: 0
     };
@@ -3364,7 +3828,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
         (d.seqIndex || 0) + '/' + (d.seqTotal || 0) + '/' + (d.checkInsCount || 0),
         d.loggedIn ? 'L1' : 'L0',
         d.lastAutoSubmit ? (d.lastAutoSubmit.status + '@' + d.lastAutoSubmit.at) : '',
-        d.validCheck ? (d.validCheck.isValid ? 'V1' : 'V0') : ''
+        d.validCheck ? (d.validCheck.isValid ? 'V1' : 'V0') : '',
+        (d.antiCheat && d.antiCheat.last) ? [
+          d.antiCheat.last.method || '', d.antiCheat.last.ok ? '1' : '0',
+          d.antiCheat.last.delta, d.antiCheat.last.target, d.antiCheat.last.at || '',
+          (d.antiCheat.last.runSync ? (d.antiCheat.last.runSync.newDistance + '/' + d.antiCheat.last.runSync.at) : '')
+        ].join(',') : ''
       ];
       for (var i = 0; i < d.items.length; i++) {
         var it = d.items[i];
@@ -3451,6 +3920,14 @@ svg.leaflet-image-layer.leaflet-interactive path {
     autoSubmitEnabled: true,
     autoSubmitExplicit: false,
     autoPaceEnabled: true,
+    antiCheat: {
+      enabled: true,
+      stepsStart: true,
+      stepsDelta: false,
+      trackRawClean: true,
+      trackDistanceSync: true,
+      logSanitize: true
+    },
     // mirrors auto-derived from live server rules (ruleInfoSnapshot is the source of truth)
     reqCheckIns: 4,
     reqCheckInsMin: 3,
@@ -3525,9 +4002,21 @@ svg.leaflet-image-layer.leaflet-interactive path {
         autoSubmitEnabled: state.autoSubmitEnabled,
         autoSubmitExplicit: state.autoSubmitExplicit,
         autoPaceEnabled: state.autoPaceEnabled,
+        antiCheat: Object.assign({}, state.antiCheat),
         lastPos: state.currentPos
       });
     } catch (e) {}
+  }
+
+  async function syncAntiCheatToLogic() {
+    try {
+      var expr = '(function(){var L=globalThis.__WAD_QUST_AIO_RUN_LOGIC__;if(L&&typeof L.setAntiCheat==="function"){L.setAntiCheat(' + JSON.stringify(state.antiCheat || {}) + ');}return "OK";})()';
+      await wad.runtime.logicRuntime.eval({ expression: expr });
+    } catch (e) {}
+  }
+
+  function distanceSyncBufferKm() {
+    return (state.antiCheat && state.antiCheat.enabled && state.antiCheat.trackDistanceSync) ? 0.06 : 0;
   }
 
   function calcRemainingM() {
@@ -3559,6 +4048,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       autoRunPhase: state.autoRunPhase,
       autoSubmitEnabled: state.autoSubmitEnabled,
       autoPaceEnabled: state.autoPaceEnabled,
+      antiCheat: Object.assign({}, state.antiCheat),
       ruleInfo: ruleInfoSnapshot(),
       reqCheckIns: state.reqCheckIns,
       reqCheckInsMin: state.reqCheckInsMin,
@@ -4194,6 +4684,23 @@ svg.leaflet-image-layer.leaflet-interactive path {
     return { ok: true };
   });
 
+  wad.message.handle('cfg:antiCheat', async function (data) {
+    if (!data || typeof data !== 'object') return { ok: false };
+    var ac = state.antiCheat || (state.antiCheat = {});
+    var keys = ['enabled', 'stepsStart', 'stepsDelta', 'trackRawClean', 'trackDistanceSync', 'logSanitize'];
+    if (data.stepsStart === true) ac.stepsDelta = false;
+    if (data.stepsDelta === true) ac.stepsStart = false;
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (typeof data[k] === 'boolean') ac[k] = data[k];
+    }
+    await saveCfg();
+    await syncAntiCheatToLogic();
+    await publishState(true);
+    await CheckpointSync.sync(true);
+    return { ok: true, antiCheat: Object.assign({}, ac) };
+  });
+
   wad.message.handle('route:save', async function (data) {
     var snap = snapshotCurrentRouteForSave();
     if (!snap || !snap.baseRoutePoints || snap.baseRoutePoints.length < 2) {
@@ -4498,6 +5005,13 @@ svg.leaflet-image-layer.leaflet-interactive path {
         state.autoSubmitExplicit = true;
       }
       if (typeof saved.autoPaceEnabled === 'boolean') state.autoPaceEnabled = saved.autoPaceEnabled;
+      if (saved.antiCheat && typeof saved.antiCheat === 'object') {
+        var acKeys = ['enabled', 'stepsStart', 'stepsDelta', 'trackRawClean', 'trackDistanceSync', 'logSanitize'];
+        for (var aci = 0; aci < acKeys.length; aci++) {
+          if (typeof saved.antiCheat[acKeys[aci]] === 'boolean') state.antiCheat[acKeys[aci]] = saved.antiCheat[acKeys[aci]];
+        }
+        if (state.antiCheat.stepsStart && state.antiCheat.stepsDelta) state.antiCheat.stepsDelta = false;
+      }
       if (saved.lastPos && typeof saved.lastPos.lat === 'number' && typeof saved.lastPos.lng === 'number') {
         state.currentPos = saved.lastPos;
       }
@@ -4517,6 +5031,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     if (Array.isArray(sr)) savedRoutes = sr;
   } catch (e) {}
   state.mockEnabled = true;
+  await syncAntiCheatToLogic();
   await syncInitialMockLocation();
   if (!logicSynced) {
     var initTries = 0;
@@ -4648,6 +5163,14 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var elRuleSourceTag = document.getElementById('ruleSourceTag');
   var elBtnRefreshRules = document.getElementById('btnRefreshRules');
   var elAutoSubmitStatus = document.getElementById('autoSubmitStatus');
+  var elSwAcEnabled = document.getElementById('swAcEnabled');
+  var elSwAcStepsStart = document.getElementById('swAcStepsStart');
+  var elSwAcStepsDelta = document.getElementById('swAcStepsDelta');
+  var elSwAcRawClean = document.getElementById('swAcRawClean');
+  var elSwAcDistSync = document.getElementById('swAcDistSync');
+  var elSwAcLogSanitize = document.getElementById('swAcLogSanitize');
+  var elAcStepsTag = document.getElementById('acStepsTag');
+  var elAntiCheatStatus = document.getElementById('antiCheatStatus');
   var elBtnSubmitNow = document.getElementById('btnSubmitNow');
   var elSwLoop = document.getElementById('swLoop');
   var elSwJitter = document.getElementById('swJitter');
@@ -4904,6 +5427,53 @@ svg.leaflet-image-layer.leaflet-interactive path {
       }
     }
 
+    // Update anti-cheat status box
+    (function () {
+      if (!elAntiCheatStatus) return;
+      var ac = cpData.antiCheat || {};
+      var cfg = ac.cfg || (latestSnap && latestSnap.antiCheat) || {};
+      var last = ac.last || null;
+      if (cfg.enabled === false) {
+        elAcStepsTag.textContent = '已关闭';
+        elAcStepsTag.className = 'rule-src warn';
+        elAntiCheatStatus.textContent = '反作弊总开关已关闭：步数 / 轨迹 / 日志均按小程序原生逻辑上报。';
+        return;
+      }
+      var parts = [];
+      if (last && last.method === 'start') {
+        if (last.ok) {
+          elAcStepsTag.textContent = '起始步数 Δ=' + last.delta;
+          elAcStepsTag.className = 'rule-src';
+          parts.push('步数优化(改起始步数)：服务端计算 Δ=' + last.delta + ' 步（目标 ' + last.target + ' 步，起始 ' + last.start + ' → 结束 ' + last.end + '，source=' + (last.source || 'client_start') + '）');
+        } else {
+          elAcStepsTag.textContent = '步数优化失败';
+          elAcStepsTag.className = 'rule-src warn';
+          parts.push('步数优化(改起始步数)失败：' + (last.reason || '未知原因') + '，本次按原生步数上报');
+        }
+      } else if (last && last.method === 'delta') {
+        elAcStepsTag.textContent = '增长步数 Δ=' + last.target;
+        elAcStepsTag.className = 'rule-src';
+        parts.push('步数优化(改增长步数)：已把返回 delta ' + last.realDelta + ' 改写为 ' + last.target + ' 步');
+      } else if (cfg.stepsStart === false && cfg.stepsDelta === true) {
+        elAcStepsTag.textContent = '改增长步数 · 待触发';
+        elAcStepsTag.className = 'rule-src';
+      } else if (cfg.stepsStart === false) {
+        elAcStepsTag.textContent = '步数绕过已关闭';
+        elAcStepsTag.className = 'rule-src warn';
+      } else {
+        elAcStepsTag.textContent = '改起始步数 · 待触发';
+        elAcStepsTag.className = 'rule-src';
+      }
+      if (last && last.runSync) {
+        var rs = last.runSync;
+        parts.push('轨迹/距离：rawPoints ' + rs.rawCount + '→' + rs.pointCount + ' 点，距离 ' + rs.oldDistance + '→' + rs.newDistance + 'm，配速 ' + Math.round(rs.oldPace || 0) + '→' + (rs.newPace || 0) + 's/km');
+      } else if (cfg.trackRawClean !== false || cfg.trackDistanceSync !== false) {
+        parts.push('轨迹/距离一致性净化待触发（提交时生效）');
+      }
+      if (cfg.logSanitize !== false) parts.push('异常客户端日志过滤已启用');
+      elAntiCheatStatus.textContent = parts.length ? parts.join('；') : '反作弊已启用，等待运行数据...';
+    })();
+
     if (!map) return;
 
     // Clear old checkpoint markers & radius circle
@@ -5068,6 +5638,13 @@ svg.leaflet-image-layer.leaflet-interactive path {
     elSwJitter.className = 'switch' + (s.jitterEnabled ? ' on' : '');
     elSwAutoSubmit.className = 'switch' + (s.autoSubmitEnabled ? ' on' : '');
     elSwAutoPace.className = 'switch' + (s.autoPaceEnabled !== false ? ' on' : '');
+    var acSnap = s.antiCheat || {};
+    elSwAcEnabled.className = 'switch' + (acSnap.enabled !== false ? ' on' : '');
+    elSwAcStepsStart.className = 'switch' + (acSnap.enabled !== false && acSnap.stepsStart !== false ? ' on' : '');
+    elSwAcStepsDelta.className = 'switch' + (acSnap.enabled !== false && acSnap.stepsDelta === true && acSnap.stepsStart === false ? ' on' : '');
+    elSwAcRawClean.className = 'switch' + (acSnap.enabled !== false && acSnap.trackRawClean !== false ? ' on' : '');
+    elSwAcDistSync.className = 'switch' + (acSnap.enabled !== false && acSnap.trackDistanceSync !== false ? ' on' : '');
+    elSwAcLogSanitize.className = 'switch' + (acSnap.enabled !== false && acSnap.logSanitize !== false ? ' on' : '');
     elBtnAutoSubBadge.textContent = s.autoSubmitEnabled ? '自动提交:开' : '自动提交:关';
     elBtnAutoSubBadge.className = 'valid-badge ' + (s.autoSubmitEnabled ? 'ok' : 'wait');
     renderSavedRoutes(s.savedRoutes || []);
@@ -5344,6 +5921,50 @@ svg.leaflet-image-layer.leaflet-interactive path {
     var next = !(latestSnap && latestSnap.autoPaceEnabled !== false);
     pushAutoSubmitCfg({ autoPaceEnabled: next });
     showToast(next ? '已开启自动控速：偏离配速区间时自动调速' : '已关闭自动控速：完全按滑块速度跑');
+  };
+  function pushAntiCheatCfg(patch) {
+    return wad.message.callBackground('cfg:antiCheat', patch);
+  }
+  elSwAcEnabled.onclick = function () {
+    var cur = (latestSnap && latestSnap.antiCheat) || {};
+    var next = cur.enabled === false;
+    pushAntiCheatCfg({ enabled: next });
+    showToast(next ? '已开启反作弊优化' : '已关闭反作弊：全部按小程序原生逻辑上报');
+  };
+  elSwAcStepsStart.onclick = function () {
+    var cur = (latestSnap && latestSnap.antiCheat) || {};
+    if (cur.enabled === false) { showToast('请先开启反作弊总开关'); return; }
+    var next = !(cur.stepsStart !== false);
+    pushAntiCheatCfg(next ? { stepsStart: true, stepsDelta: false } : { stepsStart: false });
+    showToast(next ? '已选择「修改起始步数」：由服务端计算步数 delta' : '已关闭步数校验绕过');
+  };
+  elSwAcStepsDelta.onclick = function () {
+    var cur = (latestSnap && latestSnap.antiCheat) || {};
+    if (cur.enabled === false) { showToast('请先开启反作弊总开关'); return; }
+    var next = !(cur.stepsDelta === true && cur.stepsStart === false);
+    pushAntiCheatCfg(next ? { stepsDelta: true, stepsStart: false } : { stepsDelta: false });
+    showToast(next ? '已选择「修改增长步数」：改写 /api/werun 返回 delta' : '已关闭「修改增长步数」');
+  };
+  elSwAcRawClean.onclick = function () {
+    var cur = (latestSnap && latestSnap.antiCheat) || {};
+    if (cur.enabled === false) { showToast('请先开启反作弊总开关'); return; }
+    var next = !(cur.trackRawClean !== false);
+    pushAntiCheatCfg({ trackRawClean: next });
+    showToast(next ? '已开启：上报前净化原始轨迹点 rawPoints' : '已关闭：保留小程序原始 rawPoints');
+  };
+  elSwAcDistSync.onclick = function () {
+    var cur = (latestSnap && latestSnap.antiCheat) || {};
+    if (cur.enabled === false) { showToast('请先开启反作弊总开关'); return; }
+    var next = !(cur.trackDistanceSync !== false);
+    pushAntiCheatCfg({ trackDistanceSync: next });
+    showToast(next ? '已开启距离一致性校正（自动提交多跑约 60m 余量）' : '已关闭距离校正：直接使用小程序累计距离');
+  };
+  elSwAcLogSanitize.onclick = function () {
+    var cur = (latestSnap && latestSnap.antiCheat) || {};
+    if (cur.enabled === false) { showToast('请先开启反作弊总开关'); return; }
+    var next = !(cur.logSanitize !== false);
+    pushAntiCheatCfg({ logSanitize: next });
+    showToast(next ? '已开启：过滤异常客户端日志事件' : '已关闭：按原样上报客户端日志');
   };
   elBtnRefreshRules.onclick = async function () {
     showToast('正在从服务端刷新有效规则...');
