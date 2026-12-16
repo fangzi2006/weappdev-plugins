@@ -17,7 +17,7 @@
 | **系统模拟定位桥接** | `sys-mock-loc` | `1.2.0` | 所有小程序 (`*`) | 实时读取安卓自带「模拟位置信息应用」的动态坐标与速度并同步到小程序，支持 0.2s~3s 刷新与地图偏移修正 |
 | **虚拟定位跑步** | `mock-run` | `1.4.0` | 所有小程序 (`*`) | 腾讯地图点击沿道路自动规划跑步路线，支持开机即用虚拟定位、统一 1~8 m/s 精准墙钟配速、常用路线保存与复用、实时平滑循环跑与独立设置页 |
 | **青科校园跑·旧版（爱跑步Run）** | `qust-run` | `1.5.2` | 爱跑步Run（旧版） | 适配旧版「爱跑步Run」小程序的校园跑辅助插件：实时同步打卡点与解锁状态，支持沿道路规划、常用路线保存与一键复用、循环跑与自动控速，达标后经服务端确认有效自动提交成绩 |
-| **青科校园跑·新版（爱体育跑步）** | `qust-run-aio` | `1.2.2` | 爱体育跑步（新版） | 适配新版「爱体育跑步」小程序的校园跑辅助插件：自动同步服务端运动有效规则与引导打卡序列，支持常用路线保存与复用、沿路顺序打卡补距、自动控速与达标自动上传，并内置步数、轨迹与日志一致性优化 |
+| **青科校园跑·新版（爱体育跑步）** | `qust-run-aio` | `1.3.0` | 爱体育跑步（新版） | 适配新版「爱体育跑步」小程序的校园跑辅助插件：自动同步服务端运动有效规则与引导打卡序列，支持常用路线保存与复用、沿路顺序打卡补距、自动控速与达标自动上传，并内置影子 runId 隔离、步数校验绕过与轨迹/日志一致性优化 |
 
 ---
 
@@ -95,7 +95,7 @@
   * ⚪ **未解锁**：灰蓝色序号标记
 * **点击打卡点即可规划**：点击地图上的任意打卡点直接弹出操作栏（沿道路跑 / + 沿路加下一点 / + 直线加下一点 / 瞬移），点击顶部当前打卡点名称可一键居中定位。
 
-### 4. 青科校园跑·新版（爱体育跑步） (`qust-run-aio` v1.2.2)
+### 4. 青科校园跑·新版（爱体育跑步） (`qust-run-aio` v1.3.0)
 
 * **源码文件**：[`plugins/qust-run-aio.html`](./plugins/qust-run-aio.html)
 * **GitHub Raw 直链**：
@@ -124,14 +124,23 @@
 
 **反作弊与校验优化（设置页「反作弊与校验优化」卡片，逐项开关）**：
 * **反作弊总开关**：统一控制下列所有优化；关闭后全部按小程序原生逻辑上报。
-* **步数校验绕过**（针对小程序 `wx.getWeRunData` + `/api/werun/start` → `/api/werun` 链路，两种方式互斥可选）：
-  * **修改起始步数（推荐）**：实测服务端 `/api/werun` 信任客户端提交的 `startSteps`（返回 `source: "client_start"`，且不做范围校验）。结束跑步时先在 Hook 内用一次 `wx.login` + `wx.getWeRunData` 调 `/api/werun/start` 探测当前微信运动总步数 `end`，按「上报 points 过滤后距离 / 步长(0.8m) × 0.97~1.03 抖动」算出目标步数 `T`（与客户端 `stepsSim` / 服务端复算 `stepsSim` 同口径），再把 `/api/werun` 请求的 `startSteps` 改写为 `end - T`，服务端按 `client_start` 自行算出 `delta = T`；小程序端 `stepsReal = steps = T`、`stepsSource = "werun"`，服务端记录与客户端上报完全一致。
-  * **修改增长步数（备用）**：不改请求，直接在 `wx.request` 成功回调中把 `/api/werun` 返回的 `delta` 改写为 `T`（并同步 `start = end - T` 保持响应自洽），小程序同样得到 `stepsReal = steps = T`、`stepsSource = "werun"`。
+* **影子 runId 隔离（v1.3.0 新增，默认开）**：
+  * **ID 语义**：原生 `clientRunId = cr_<毫秒时间36进制><随机6位>`（`pages/running/running.js` 的 `g()`），开跑时 `_werunRunId = clientRunId`，随后 `/api/werun/start`、结束 `/api/werun`（`{runId, startSteps, code, encryptedData, iv}`）与 `/api/runs`（`clientRunId`）全部共用同一 ID。
+  * **原方案风险（假设服务端按 ID 关联记录）**：同一 runId 下既有 `/api/werun/start` 存入的真实起始步数 `E0`，又有结束请求里被改写的 `startSteps = E − T`，服务端可轻易比对出不一致（`source: "client_start"` 且 `startSteps ≠ 已存起始值`）；同时探测调用会留下带固定前缀的孤立起始记录。
+  * **隔离方案**：
+    * 开跑 `/api/werun/start` 拦截时生成一个新的原生格式随机 ID 作为**影子 ID**，写入页面 `clientRunId` / `_werunRunId`，后续 `_buildLastRun`、日志、上传队列与 `/api/runs` 全部自然使用影子 ID；`/api/werun/start` 请求仍保持原生 ID 发往服务端（只在服务端留下一条类似"开了没跑"的孤立起始记录，原生放弃跑步也会产生）。
+    * 结束 `/api/werun` 时强制 `runId = 影子 ID`；探测当前步数用一次新的随机 `cr_` ID（不再有固定前缀），把 `startSteps` 改写为 `探测总步数 − T`（允许为负，实测服务端对 `-50 / -3000 / -99999` 均 `code=0` 并正常返回 `delta = end − start`）。
+    * 服务端在影子 ID 名下只会看到 `finish(start = E−T, end = E, delta = T, source = client_start)` 与 `runs(stepsReal = steps = T, stepsSource = werun)`，两者互相自洽，且不存在与影子 ID 矛盾的起始记录；`/api/client-logs` 中仍带原 ID 的日志（心跳 / 全链路日志 / 详情 JSON）会同步重命名为影子 ID 后再走日志过滤。
+    * 探测失败时若已记录开跑步数 `E0`，退化为 `startSteps = E0 − T`（静止虚拟跑下 delta ≈ T）。
+    * 关闭该开关则完全恢复原生 `clientRunId` 流程。
+* **步数校验绕过**（针对小程序 `wx.getWeRunData` + `/api/werun` 链路，两种方式互斥可选）：
+  * **修改起始步数（推荐，配合影子 runId）**：实测服务端 `/api/werun` 信任客户端提交的 `startSteps`（返回 `source: "client_start"`，且不做非负或范围校验）。结束跑步时在 Hook 内用一次 `wx.login` + `wx.getWeRunData` 调 `/api/werun/start` 探测当前微信运动总步数 `end`，按「上报 points 过滤后距离 / 步长(0.8m) × 0.97~1.03 抖动」算出目标步数 `T`（与客户端 `stepsSim` / 服务端复算 `stepsSim` 同口径），再把 `/api/werun` 请求的 `startSteps` 改写为 `end − T`（不再截断为 0，`T > end` 时为负，服务端按差值正常算出 `delta ≈ T`），服务端按 `client_start` 自行算出 `delta = T`；小程序端 `stepsReal = steps = T`、`stepsSource = "werun"`，服务端记录与客户端上报一致。
+  * **修改增长步数（备用）**：不改请求，直接改写 `/api/werun` 返回的 `delta` 为 `T`（并同步 `start = end − T`）。注意：服务端 werun 记录仍是原生 `delta`（静止时 ≈ 0），若服务端按 runId 对账 `stepsReal` 与 werun 记录可能不一致，建议优先使用方式一。
   * 两种方式解决手机静止虚拟跑时原生微信运动 `delta ≈ 0` 导致退回 `stepsSource: "estimate"` 的问题，使步数口径为真实微信运动来源且与距离匹配。
 * **净化原始轨迹点（rawPoints）**：上报 `/api/runs` 前把 `rawPoints` 替换为已通过小程序 `15 m/s` 速度过滤的 `points`，去掉瞬移/漂移点，避免服务端按 rawPoints 复算距离时触发 `distanceMismatch` 或 GPS 异常标记。
 * **距离一致性校正**：按上报 `points` 重算 `distanceMeters` / `avgPaceSecPerKm` / `stepsSim` 并回填（与小程序 `utils/geo.js cleanPoints` 同口径复算），使服务端复算距离与上报值一致（实测服务端返回 `distanceMismatch: false`）；开启后有效判定同步按净化后距离与配速校验，避免重算后跌破有效阈值。
 * **屏蔽异常客户端日志**：拦截 `/api/client-logs`，过滤「定位采样过稀 / 定位密度过低 / 轮询降级 / 定位看门狗 / 对账空序列 / 微信运动失败」等失败或风控相关事件：单条事件直接丢弃并伪造成功响应（本地队列正常出队），`session_chain` 全链路日志剔除失败事件后重算计数再上报。
-* 设置页状态栏实时展示本次优化结果（起始步数 / delta 改写数值与服务端 source、rawPoints 与距离配速校正前后值）。
+* 设置页状态栏实时展示本次优化结果（起始步数 / delta 改写数值与服务端 source、影子 runId、rawPoints 与距离配速校正前后值）。
 
 ---
 

@@ -8,10 +8,10 @@
 {
   "package": "qust-run-aio",
   "name": "青科校园跑·新版（爱体育跑步）",
-  "version": "1.2.2",
-  "versionCode": 122,
+  "version": "1.3.0",
+  "versionCode": 130,
   "author": "fangzi2006",
-  "description": "适配新版「爱体育跑步」小程序的校园跑辅助插件：自动同步服务端运动有效规则与引导打卡序列，支持常用路线保存与复用、沿路顺序打卡补距、自动控速与达标自动上传，并内置步数、轨迹与日志一致性优化。",
+  "description": "适配新版「爱体育跑步」小程序的校园跑辅助插件：自动同步服务端运动有效规则与引导打卡序列，支持常用路线保存与复用、沿路顺序打卡补距、自动控速与达标自动上传，并内置步数校验绕过（影子 runId 隔离）、轨迹与日志一致性优化。",
   "appIds": ["wx0896dbab0f8e8b26"],
   "exportable": true
 }
@@ -1643,7 +1643,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       <div class="cfg-item">
         <div class="cfg-info">
           <div class="cfg-label">反作弊总开关</div>
-          <div class="cfg-desc">统一控制下方各项优化：步数校验绕过、轨迹/距离一致性净化、异常客户端日志过滤；关闭后全部按小程序原生逻辑上报</div>
+          <div class="cfg-desc">统一控制下方各项优化：步数校验绕过、影子 runId 隔离、轨迹/距离一致性净化、异常客户端日志过滤；关闭后全部按小程序原生逻辑上报</div>
         </div>
         <button id="swAcEnabled" class="switch on" type="button"></button>
       </div>
@@ -1655,18 +1655,25 @@ svg.leaflet-image-layer.leaflet-interactive path {
         <div class="cfg-item">
           <div class="cfg-info">
             <div class="cfg-label">修改起始步数（推荐 · 服务端自算）</div>
-            <div class="cfg-desc">结束时探测当前微信运动总步数，按「距离/步长×0.97~1.03」反推目标步数，改写 /api/werun 请求的 startSteps，由服务端按 client_start 算出目标 delta，服务端记录与小程序上报完全一致</div>
+            <div class="cfg-desc">结束时探测当前微信运动总步数，按「距离/步长×0.97~1.03」反推目标步数，改写 /api/werun 请求的 startSteps = 当前总步数 − 目标步数（可为负，服务端按差值计算），由服务端按 client_start 算出目标 delta，服务端记录与小程序上报完全一致</div>
           </div>
           <button id="swAcStepsStart" class="switch on" type="button"></button>
         </div>
         <div class="cfg-item">
           <div class="cfg-info">
             <div class="cfg-label">修改增长步数（备用 · 改写返回 delta）</div>
-            <div class="cfg-desc">不改请求，直接改写 /api/werun 返回的 delta 为目标步数，小程序端 stepsReal / steps 同步变为 werun 真实步数口径；与「修改起始步数」互斥</div>
+            <div class="cfg-desc">不改请求，直接改写 /api/werun 返回的 delta 为目标步数，小程序端 stepsReal / steps 同步变为 werun 真实步数口径；与「修改起始步数」互斥。注意：此方式服务端 werun 记录仍是原生 delta，若服务端按 runId 对账可能不一致，建议优先方式一</div>
           </div>
           <button id="swAcStepsDelta" class="switch" type="button"></button>
         </div>
         <div class="rule-hint">目标步数按「过滤后上报 points 距离 / 步长（默认 0.8m）× 0.97~1.03 拟真抖动」计算，与服务端复算的 stepsSim 误差 ≤3%；手机静止时原生 delta≈0，绕过可保证 stepsSource=werun 且步数与距离匹配</div>
+      </div>
+      <div class="cfg-item">
+        <div class="cfg-info">
+          <div class="cfg-label">影子 runId 隔离（防 ID 关联反作弊）</div>
+          <div class="cfg-desc">开跑时 /api/werun/start 仍用原生 ID（服务端留一条类似"弃跑"的起始记录），同时把本次跑步身份换成另一个随机 cr_ ID：结束探测用一次性随机 ID，/api/werun 提交、/api/runs 的 clientRunId 与客户端日志统一使用该影子 ID；服务端按 runId / clientRunId 关联时，影子 ID 名下只有 finish(client_start) 与 runs，彼此自洽，看不到起始步数与改写后的 startSteps 矛盾</div>
+        </div>
+        <button id="swAcRunIdShadow" class="switch on" type="button"></button>
       </div>
       <div class="cfg-item">
         <div class="cfg-info">
@@ -1761,10 +1768,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
       stepsDelta: false,
       trackRawClean: true,
       trackDistanceSync: true,
-      logSanitize: true
+      logSanitize: true,
+      runIdShadow: true
     },
     acLast: null,
-    acStats: { runs: 0, rawReplaced: 0, logsDropped: 0, logsFiltered: 0, stepsStart: 0, stepsDelta: 0 }
+    acStats: { runs: 0, rawReplaced: 0, logsDropped: 0, logsFiltered: 0, stepsStart: 0, stepsDelta: 0, shadowRuns: 0 },
+    shadow: { active: false, runId: '', origId: '', e0: null, startedAt: 0 }
   };
 
   function buildPayload(loc, reqType) {
@@ -2264,6 +2273,76 @@ svg.leaflet-image-layer.leaflet-interactive path {
     }, 8);
   }
 
+  // =========================================================================
+  // Shadow runId isolation
+  //   小程序原生：clientRunId = cr_<base36ts><rand6>，/api/werun/start、/api/werun（finish）、/api/runs 共用同一 ID。
+  //   若服务端按 runId/clientRunId 关联记录：同一 ID 下既有 /start 存的真实起始步数，又有被改写的 startSteps，
+  //   会产生 direct mismatch。这里在 /api/werun/start 时把页面身份换成新的随机 cr_ ID（影子 ID），
+  //   /start 请求仍用原生 ID（服务器留一条一次性"弃跑"起始记录，原生放弃跑步也会产生），
+  //   最终提交/日志统一用影子 ID，服务端在影子 ID 名下只看到 finish(client_start) + runs，彼此自洽。
+  // =========================================================================
+  function genNativeRunId() {
+    return 'cr_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+
+  function shadowInfo() {
+    var sh = state.shadow;
+    if (!sh || !sh.active || !sh.runId) return null;
+    return {
+      active: true,
+      runId: sh.runId,
+      origId: sh.origId,
+      e0: (typeof sh.e0 === 'number' && isFinite(sh.e0)) ? sh.e0 : null,
+      startedAt: sh.startedAt || 0
+    };
+  }
+
+  function handleWeRunStartShadow(orig, ctx, opt) {
+    try {
+      var ac = antiCheatCfg();
+      if (!ac.enabled || !ac.runIdShadow) return orig.call(ctx, opt);
+      var data = (opt && opt.data && typeof opt.data === 'object') ? opt.data : null;
+      var reqId = (data && data.runId) ? String(data.runId) : '';
+      if (!reqId) return orig.call(ctx, opt);
+      var page = findPage('running/running');
+      if (!page) return orig.call(ctx, opt);
+      var sh = state.shadow;
+      if (sh && sh.active && (reqId === sh.runId || reqId === sh.origId)) {
+        return orig.call(ctx, opt);
+      }
+      var shadowId = genNativeRunId();
+      state.shadow = { active: true, runId: shadowId, origId: reqId, e0: null, startedAt: Date.now() };
+      try { page.clientRunId = shadowId; } catch (e) {}
+      try { page._werunRunId = shadowId; } catch (e) {}
+      try { if (state.acStats) state.acStats.shadowRuns++; } catch (e) {}
+      var origSuccess = opt.success;
+      var o = cloneObj(opt);
+      o.success = function (res) {
+        try {
+          var body = res && res.data;
+          if (body && Number(body.code) === 0 && body.data && typeof body.data.startSteps === 'number') {
+            if (state.shadow && state.shadow.runId === shadowId) state.shadow.e0 = body.data.startSteps;
+          }
+        } catch (e) {}
+        try { if (typeof origSuccess === 'function') origSuccess(res); } catch (e) {}
+      };
+      return orig.call(ctx, o);
+    } catch (e) {
+      return orig.call(ctx, opt);
+    }
+  }
+
+  function cloneShadowRenamed(data) {
+    var sh = state.shadow;
+    if (!sh || !sh.active || !sh.origId || !sh.runId || sh.origId === sh.runId) return null;
+    if (!data || typeof data !== 'object') return null;
+    try {
+      var json = JSON.stringify(data);
+      if (json.indexOf(sh.origId) < 0) return null;
+      return JSON.parse(json.split(sh.origId).join(sh.runId));
+    } catch (e) { return null; }
+  }
+
   // 通过一次 /api/werun/start 探测当前微信运动总步数（不改动小程序自身数据）
   function probeWeRunTotal(orig, ctx, base, token, cb) {
     var done = false;
@@ -2278,7 +2357,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
               success: function (w) {
                 if (!w || !w.encryptedData || !w.iv) return fin(null);
                 try {
-                  var probeId = 'cr_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+                  var probeId = genNativeRunId();
                   orig.call(ctx, {
                     url: base + '/api/werun/start',
                     method: 'POST',
@@ -2327,11 +2406,16 @@ svg.leaflet-image-layer.leaflet-interactive path {
   }
 
   // 方式一：改写 /api/werun 请求的 startSteps = 当前总步数 - 目标步数，让服务端自己算出目标 delta（source=client_start）
+  // 影子 ID 开启时：探测用一次性随机 cr_ ID；提交用影子 ID（服务端无该 ID 的起始记录，不存在 startSteps 矛盾）
+  // 起始步数允许为负（实测服务端按 end - start 计算，负数照常返回 delta）
   function handleWeRunStartSteps(orig, ctx, opt) {
+    var ac = antiCheatCfg();
+    var shadow = (ac.enabled && ac.runIdShadow && state.shadow && state.shadow.active) ? state.shadow : null;
     var target = computeTargetSteps();
-    var runIdTag = (opt && opt.data && opt.data.runId) ? String(opt.data.runId) : '';
+    var origRunId = (opt && opt.data && opt.data.runId) ? String(opt.data.runId) : '';
+    var runIdTag = shadow ? shadow.runId : origRunId;
     if (!(target > 0)) {
-      state.acLast = { method: 'start', ok: false, reason: 'zero_distance', target: 0, clientRunId: runIdTag, at: Date.now() };
+      state.acLast = { method: 'start', ok: false, reason: 'zero_distance', target: 0, clientRunId: runIdTag, shadow: !!shadow, shadowRunId: shadow ? shadow.runId : '', at: Date.now() };
       return orig.call(ctx, opt);
     }
     var gd = getGlobalData();
@@ -2342,27 +2426,17 @@ svg.leaflet-image-layer.leaflet-interactive path {
     var base = gd && gd.baseUrl ? String(gd.baseUrl) : 'https://run.aioffice.beer';
     var sent = false;
     function send(mod) { if (sent) return; sent = true; try { orig.call(ctx, mod); } catch (e) {} }
-    var guard = setTimeout(function () {
-      if (!sent) {
-        state.acLast = { method: 'start', ok: false, reason: 'probe_timeout', target: target, clientRunId: runIdTag, at: Date.now() };
-        send(opt);
-      }
-    }, 3800);
-    probeWeRunTotal(orig, ctx, base, token, function (total) {
-      clearTimeout(guard);
+
+    function proceed(probedTotal, fallbackTag) {
       if (sent) return;
-      if (total === null || typeof total !== 'number' || !isFinite(total)) {
-        state.acLast = { method: 'start', ok: false, reason: 'probe_failed', target: target, clientRunId: runIdTag, at: Date.now() };
-        send(opt);
-        return;
-      }
-      var newStart = Math.max(0, total - target);
-      var clamped = total < target;
+      var newStart = probedTotal - target;
+      var negative = newStart < 0;
       var origSuccess = opt.success;
       var origFail = opt.fail;
       function buildReq(creds, retried) {
         var o = cloneObj(opt);
         var data = cloneObj(opt.data || {});
+        if (shadow) data.runId = shadow.runId;
         data.startSteps = newStart;
         if (creds) {
           data.code = creds.code;
@@ -2390,9 +2464,13 @@ svg.leaflet-image-layer.leaflet-interactive path {
             ok: false,
             reason: (err && err.errMsg) ? String(err.errMsg) : 'werun_http_fail',
             target: target,
-            end: total,
+            end: probedTotal,
             start: newStart,
-            clamped: clamped,
+            negative: negative,
+            probed: fallbackTag === 'probe',
+            fallback: fallbackTag,
+            shadow: !!shadow,
+            shadowRunId: shadow ? shadow.runId : '',
             clientRunId: runIdTag,
             at: Date.now()
           };
@@ -2412,11 +2490,15 @@ svg.leaflet-image-layer.leaflet-interactive path {
             ok: ok,
             reason: ok ? '' : ((b && b.message) ? String(b.message) : 'werun_biz_fail'),
             target: target,
-            end: total,
+            end: probedTotal,
             start: newStart,
             delta: delta,
-            clamped: clamped,
+            negative: negative,
+            probed: fallbackTag === 'probe',
+            fallback: fallbackTag,
             source: d && d.source ? String(d.source) : '',
+            shadow: !!shadow,
+            shadowRunId: shadow ? shadow.runId : '',
             clientRunId: runIdTag,
             at: Date.now()
           };
@@ -2424,15 +2506,54 @@ svg.leaflet-image-layer.leaflet-interactive path {
         try { if (typeof origSuccess === 'function') origSuccess(res); } catch (e) {}
       }
       send(buildReq(null, false));
+    }
+
+    function probeFailed(reason) {
+      if (sent) return;
+      // 探测失败但影子 ID 已记录开跑时总步数：退化为 startSteps = E0 - T（delta = T + 途中真实步数，静止虚拟跑≈T）
+      if (shadow && typeof shadow.e0 === 'number' && isFinite(shadow.e0)) {
+        proceed(shadow.e0, 'e0');
+        return;
+      }
+      state.acLast = {
+        method: 'start',
+        ok: false,
+        reason: reason,
+        target: target,
+        shadow: !!shadow,
+        shadowRunId: shadow ? shadow.runId : '',
+        clientRunId: runIdTag,
+        at: Date.now()
+      };
+      send(opt);
+    }
+
+    var guard = setTimeout(function () { probeFailed('probe_timeout'); }, 3800);
+    probeWeRunTotal(orig, ctx, base, token, function (total) {
+      clearTimeout(guard);
+      if (sent) return;
+      if (total === null || typeof total !== 'number' || !isFinite(total)) {
+        probeFailed('probe_failed');
+        return;
+      }
+      proceed(total, 'probe');
     });
   }
 
   // 方式二：不改请求，直接改写 /api/werun 返回的 delta 为目标步数
   function handleWeRunDelta(orig, ctx, opt) {
+    var ac = antiCheatCfg();
+    var shadow = (ac.enabled && ac.runIdShadow && state.shadow && state.shadow.active) ? state.shadow : null;
     var o = cloneObj(opt);
     var origSuccess = opt.success;
     var origFail = opt.fail;
     var runIdTag = (opt && opt.data && opt.data.runId) ? String(opt.data.runId) : '';
+    if (shadow) {
+      var dd = cloneObj(opt.data || {});
+      dd.runId = shadow.runId;
+      o.data = dd;
+      runIdTag = shadow.runId;
+    }
     o.success = function (res) {
       try {
         var body = res && res.data;
@@ -2450,11 +2571,13 @@ svg.leaflet-image-layer.leaflet-interactive path {
               target: target,
               realDelta: realDelta,
               end: typeof d.end === 'number' ? d.end : null,
+              shadow: !!shadow,
+              shadowRunId: shadow ? shadow.runId : '',
               clientRunId: runIdTag,
               at: Date.now()
             };
           } else {
-            state.acLast = { method: 'delta', ok: false, reason: 'zero_distance', target: 0, clientRunId: runIdTag, at: Date.now() };
+            state.acLast = { method: 'delta', ok: false, reason: 'zero_distance', target: 0, clientRunId: runIdTag, shadow: !!shadow, shadowRunId: shadow ? shadow.runId : '', at: Date.now() };
           }
         } else {
           state.acLast = {
@@ -2502,7 +2625,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     },
     setAntiCheat: function (cfg) {
       if (cfg && typeof cfg === 'object') {
-        var keys = ['enabled', 'stepsStart', 'stepsDelta', 'trackRawClean', 'trackDistanceSync', 'logSanitize'];
+        var keys = ['enabled', 'stepsStart', 'stepsDelta', 'trackRawClean', 'trackDistanceSync', 'logSanitize', 'runIdShadow'];
         if (cfg.stepsStart === true) state.antiCheat.stepsDelta = false;
         if (cfg.stepsDelta === true) state.antiCheat.stepsStart = false;
         for (var i = 0; i < keys.length; i++) {
@@ -2512,7 +2635,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       return { ok: true, antiCheat: cloneObj(state.antiCheat), last: state.acLast || null, stats: cloneObj(state.acStats) };
     },
     getAntiCheat: function () {
-      return { ok: true, cfg: cloneObj(state.antiCheat), last: state.acLast || null, stats: cloneObj(state.acStats) };
+      return { ok: true, cfg: cloneObj(state.antiCheat), last: state.acLast || null, stats: cloneObj(state.acStats), shadow: shadowInfo() };
     },
     // Read live run/checkpoint state from pages/running/running (AiTiYu Run mini program)
     readCheckpoints: function () {
@@ -2562,7 +2685,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
           locMode: '',
           candidateCheckpoints: [],
           rules: rules,
-          antiCheat: { cfg: cloneObj(state.antiCheat), last: state.acLast || null, stats: cloneObj(state.acStats) },
+          antiCheat: { cfg: cloneObj(state.antiCheat), last: state.acLast || null, stats: cloneObj(state.acStats), shadow: shadowInfo() },
           lastAutoSubmit: state.lastAutoSubmit,
           lastRunSubmit: state.lastRunSubmit,
           autoSubmitPending: !!state.autoSubmitPending,
@@ -2941,15 +3064,29 @@ svg.leaflet-image-layer.leaflet-interactive path {
         var method = String(opt.method || 'GET').toUpperCase();
         var path = opt.url.split('?')[0].replace(/\/+$/, '');
 
+        // --- 0) POST /api/werun/start : 影子 runId 隔离 ---
+        if (/\/api\/werun\/start$/.test(path) && method === 'POST') {
+          if (ac.enabled && ac.runIdShadow) return handleWeRunStartShadow(orig, this, opt);
+          return orig.apply(this, Array.prototype.slice.call(arguments, 1));
+        }
+
         // --- 1) POST /api/runs ---
         if (/\/api\/runs$/.test(path) && method === 'POST') {
           var o = {};
           for (var k in opt) { if (Object.prototype.hasOwnProperty.call(opt, k)) o[k] = opt[k]; }
           var origSuccess = opt.success;
           var origFail = opt.fail;
-          if (ac.enabled && (ac.trackRawClean || ac.trackDistanceSync) && opt.data && typeof opt.data === 'object') {
-            try { o.data = sanitizeRunBody(opt.data, ac); } catch (e) {}
+          var runBody = opt.data;
+          if (ac.enabled && ac.runIdShadow && runBody && typeof runBody === 'object' && state.shadow && state.shadow.active && state.shadow.runId) {
+            if (runBody.clientRunId && runBody.clientRunId !== state.shadow.runId) {
+              runBody = cloneObj(runBody);
+              runBody.clientRunId = state.shadow.runId;
+            }
           }
+          if (ac.enabled && (ac.trackRawClean || ac.trackDistanceSync) && runBody && typeof runBody === 'object') {
+            try { runBody = sanitizeRunBody(runBody, ac); } catch (e) {}
+          }
+          if (runBody !== opt.data) o.data = runBody;
           o.success = function (res) {
             try {
               var body = res && res.data;
@@ -2983,15 +3120,25 @@ svg.leaflet-image-layer.leaflet-interactive path {
 
         // --- 2) POST /api/client-logs ---
         if (/\/api\/client-logs$/.test(path) && method === 'POST') {
-          if (ac.enabled && ac.logSanitize && opt.data && typeof opt.data === 'object') {
-            var lr = sanitizeClientLog(opt.data);
+          var logData = opt.data;
+          var logChanged = false;
+          if (ac.enabled && ac.runIdShadow && logData && typeof logData === 'object') {
+            var renamed = cloneShadowRenamed(logData);
+            if (renamed) { logData = renamed; logChanged = true; }
+          }
+          if (ac.enabled && ac.logSanitize && logData && typeof logData === 'object') {
+            var lr = sanitizeClientLog(logData);
             if (lr.drop) { try { state.acStats.logsDropped++; } catch (e) {} fakeOkResponse(opt); return; }
-            if (lr.data !== opt.data) {
+            if (lr.data !== logData) {
               try { state.acStats.logsFiltered++; } catch (e) {}
-              var lo = cloneObj(opt);
-              lo.data = lr.data;
-              return orig.call(this, lo);
+              logData = lr.data;
+              logChanged = true;
             }
+          }
+          if (logChanged) {
+            var lo = cloneObj(opt);
+            lo.data = logData;
+            return orig.call(this, lo);
           }
           return orig.apply(this, Array.prototype.slice.call(arguments, 1));
         }
@@ -4134,6 +4281,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
         (d.antiCheat && d.antiCheat.last) ? [
           d.antiCheat.last.method || '', d.antiCheat.last.ok ? '1' : '0',
           d.antiCheat.last.delta, d.antiCheat.last.target, d.antiCheat.last.at || '',
+          d.antiCheat.last.shadowRunId || '',
           (d.antiCheat.last.runSync ? (d.antiCheat.last.runSync.newDistance + '/' + d.antiCheat.last.runSync.at) : '')
         ].join(',') : ''
       ];
@@ -4225,7 +4373,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
       stepsDelta: false,
       trackRawClean: true,
       trackDistanceSync: true,
-      logSanitize: true
+      logSanitize: true,
+      runIdShadow: true
     },
     // mirrors auto-derived from live server rules (ruleInfoSnapshot is the source of truth)
     reqCheckIns: 4,
@@ -4988,7 +5137,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   wad.message.handle('cfg:antiCheat', async function (data) {
     if (!data || typeof data !== 'object') return { ok: false };
     var ac = state.antiCheat || (state.antiCheat = {});
-    var keys = ['enabled', 'stepsStart', 'stepsDelta', 'trackRawClean', 'trackDistanceSync', 'logSanitize'];
+    var keys = ['enabled', 'stepsStart', 'stepsDelta', 'trackRawClean', 'trackDistanceSync', 'logSanitize', 'runIdShadow'];
     if (data.stepsStart === true) ac.stepsDelta = false;
     if (data.stepsDelta === true) ac.stepsStart = false;
     for (var i = 0; i < keys.length; i++) {
@@ -5348,7 +5497,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       }
       if (typeof saved.autoPaceEnabled === 'boolean') state.autoPaceEnabled = saved.autoPaceEnabled;
       if (saved.antiCheat && typeof saved.antiCheat === 'object') {
-        var acKeys = ['enabled', 'stepsStart', 'stepsDelta', 'trackRawClean', 'trackDistanceSync', 'logSanitize'];
+        var acKeys = ['enabled', 'stepsStart', 'stepsDelta', 'trackRawClean', 'trackDistanceSync', 'logSanitize', 'runIdShadow'];
         for (var aci = 0; aci < acKeys.length; aci++) {
           if (typeof saved.antiCheat[acKeys[aci]] === 'boolean') state.antiCheat[acKeys[aci]] = saved.antiCheat[acKeys[aci]];
         }
@@ -5513,6 +5662,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var elSwAcRawClean = document.getElementById('swAcRawClean');
   var elSwAcDistSync = document.getElementById('swAcDistSync');
   var elSwAcLogSanitize = document.getElementById('swAcLogSanitize');
+  var elSwAcRunIdShadow = document.getElementById('swAcRunIdShadow');
   var elAcStepsTag = document.getElementById('acStepsTag');
   var elAntiCheatStatus = document.getElementById('antiCheatStatus');
   var elBtnSubmitNow = document.getElementById('btnSubmitNow');
@@ -5795,7 +5945,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
         if (last.ok) {
           elAcStepsTag.textContent = '起始步数 Δ=' + last.delta;
           elAcStepsTag.className = 'rule-src';
-          parts.push('步数优化(改起始步数)：服务端计算 Δ=' + last.delta + ' 步（目标 ' + last.target + ' 步，起始 ' + last.start + ' → 结束 ' + last.end + '，source=' + (last.source || 'client_start') + (last.clamped ? '，今日总步数低于目标已置0' : '') + '）');
+          parts.push('步数优化(改起始步数)：服务端计算 Δ=' + last.delta + ' 步（目标 ' + last.target + ' 步，起始 ' + last.start + ' → 结束 ' + last.end + '，source=' + (last.source || 'client_start') + (last.negative ? '，起始步数为负按差值计算' : '') + (last.fallback === 'e0' ? '，探测失败按开跑步数回退' : '') + '）');
         } else {
           elAcStepsTag.textContent = '步数优化失败';
           elAcStepsTag.className = 'rule-src warn';
@@ -5820,6 +5970,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
         parts.push('轨迹/距离：rawPoints ' + rs.rawCount + '→' + rs.pointCount + ' 点，距离 ' + rs.oldDistance + '→' + rs.newDistance + 'm，配速 ' + Math.round(rs.oldPace || 0) + '→' + (rs.newPace || 0) + 's/km');
       } else if (cfg.trackRawClean !== false || cfg.trackDistanceSync !== false) {
         parts.push('轨迹/距离一致性净化待触发（提交时生效）');
+      }
+      if (last && last.ok && last.shadow) {
+        parts.push('影子runId=' + (last.shadowRunId || '已隔离') + '（/api/werun 与 /api/runs 统一使用）');
+      } else if (cfg.runIdShadow !== false && cfg.stepsStart !== false) {
+        parts.push('影子runId隔离已启用（开跑后自动切换）');
       }
       if (cfg.logSanitize !== false) parts.push('异常客户端日志过滤已启用');
       elAntiCheatStatus.textContent = parts.length ? parts.join('；') : '反作弊已启用，等待运行数据...';
@@ -5995,6 +6150,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     elSwAcRawClean.className = 'switch' + (acSnap.enabled !== false && acSnap.trackRawClean !== false ? ' on' : '');
     elSwAcDistSync.className = 'switch' + (acSnap.enabled !== false && acSnap.trackDistanceSync !== false ? ' on' : '');
     elSwAcLogSanitize.className = 'switch' + (acSnap.enabled !== false && acSnap.logSanitize !== false ? ' on' : '');
+    elSwAcRunIdShadow.className = 'switch' + (acSnap.enabled !== false && acSnap.runIdShadow !== false ? ' on' : '');
     elBtnAutoSubBadge.textContent = s.autoSubmitEnabled ? '自动提交:开' : '自动提交:关';
     elBtnAutoSubBadge.className = 'valid-badge ' + (s.autoSubmitEnabled ? 'ok' : 'wait');
     renderSavedRoutes(s.savedRoutes || []);
@@ -6328,6 +6484,13 @@ svg.leaflet-image-layer.leaflet-interactive path {
     var next = !(cur.logSanitize !== false);
     pushAntiCheatCfg({ logSanitize: next });
     showToast(next ? '已开启：过滤异常客户端日志事件' : '已关闭：按原样上报客户端日志');
+  };
+  elSwAcRunIdShadow.onclick = function () {
+    var cur = (latestSnap && latestSnap.antiCheat) || {};
+    if (cur.enabled === false) { showToast('请先开启反作弊总开关'); return; }
+    var next = !(cur.runIdShadow !== false);
+    pushAntiCheatCfg({ runIdShadow: next });
+    showToast(next ? '已开启影子 runId 隔离：/api/werun 与 /api/runs 使用新的随机 cr_ ID' : '已关闭影子 runId 隔离：沿用小程序原生 clientRunId');
   };
   elBtnRefreshRules.onclick = async function () {
     showToast('正在从服务端刷新有效规则...');
