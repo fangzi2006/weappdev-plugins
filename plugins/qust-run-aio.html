@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>青科校园跑·爱体育版</title>
+<title>青科校园跑·新版（爱体育跑步）</title>
 <script id="wad-manifest" type="application/json">
 {
   "package": "qust-run-aio",
-  "name": "青科校园跑·爱体育版",
-  "version": "1.2.0",
-  "versionCode": 120,
+  "name": "青科校园跑·新版（爱体育跑步）",
+  "version": "1.2.1",
+  "versionCode": 121,
   "author": "fangzi2006",
-  "description": "青科校园跑特供版（爱体育跑步 wx0896dbab0f8e8b26）：自动读取服务端运动有效规则（打卡/距离/配速）与引导打卡序列，支持常用路线、沿路打卡补距、自动控速与结束跑步自动上传；新增反作弊与校验优化（步数校验绕过/轨迹与距离一致性/异常日志过滤）",
+  "description": "适配新版「爱体育跑步」小程序的校园跑辅助插件：自动同步服务端运动有效规则与引导打卡序列，支持常用路线保存与复用、沿路顺序打卡补距、自动控速与达标自动上传，并内置步数、轨迹与日志一致性优化。",
   "appIds": ["wx0896dbab0f8e8b26"],
   "exportable": true
 }
@@ -1573,7 +1573,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
 <div id="settingsView" class="settings-view">
   <div class="settings-head">
     <button id="btnSettingsBack" class="btn-icon">← 返回地图</button>
-    <span class="settings-title">校园跑设置</span>
+    <span class="settings-title">校园跑设置（新版 · 爱体育跑步）</span>
     <span style="width:68px;"></span>
   </div>
   <div class="settings-body">
@@ -1589,7 +1589,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     </div>
 
     <div class="cfg-card">
-      <div class="cfg-card-title">爱体育跑步 · 自动校园跑 &amp; 成绩提交</div>
+      <div class="cfg-card-title">爱体育跑步（新版）· 自动校园跑 &amp; 成绩提交</div>
       <div class="cfg-item">
         <div class="cfg-info">
           <div class="cfg-label">达标后自动提交成绩</div>
@@ -5051,7 +5051,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     if (state.mode !== 'running') syncFabVisiblePages();
   }, 3000);
 
-  // Continuously sync AiTiYu Run (wx0896dbab0f8e8b26) run state & checkpoints (every 1.5s, publishes only on change)
+  // Continuously sync AiTiYu Run run state & checkpoints (every 1.5s, publishes only on change)
   CheckpointSync.sync(true);
   setInterval(function () { CheckpointSync.sync(false); }, 1500);
 })();
