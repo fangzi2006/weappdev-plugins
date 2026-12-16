@@ -8,10 +8,10 @@
 {
   "package": "qust-run-aio",
   "name": "青科校园跑·爱体育版",
-  "version": "1.0.0",
-  "versionCode": 100,
+  "version": "1.1.0",
+  "versionCode": 110,
   "author": "fangzi2006",
-  "description": "青科校园跑特供版（爱体育跑步 wx0896dbab0f8e8b26）：支持保存与一键复用常用路线、自动沿道路打卡补距、自动控速与服务端确认有效自动提交",
+  "description": "青科校园跑特供版（爱体育跑步 wx0896dbab0f8e8b26）：自动读取服务端运动有效规则（打卡/距离/配速）与引导打卡序列，支持常用路线、沿路打卡补距、自动控速与结束跑步自动上传",
   "appIds": ["wx0896dbab0f8e8b26"],
   "exportable": true
 }
@@ -1409,6 +1409,66 @@ svg.leaflet-image-layer.leaflet-interactive path {
   .rt-btn.del { background: #334155; color: #fca5a5; }
   .rt-btn:active { opacity: 0.85; }
 
+  .rule-box {
+    margin: 8px 0 2px;
+    padding: 8px 10px;
+    background: #0b1220;
+    border: 1px solid #1e293b;
+    border-radius: 8px;
+  }
+  .rule-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 2px;
+  }
+  .rule-title {
+    font-size: 11px;
+    font-weight: 700;
+    color: #e2e8f0;
+  }
+  .rule-src {
+    font-size: 10px;
+    color: #4ade80;
+    background: rgba(34, 197, 94, 0.12);
+    border-radius: 999px;
+    padding: 1px 7px;
+    white-space: nowrap;
+  }
+  .rule-src.warn {
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.12);
+  }
+  .rule-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .rule-k {
+    font-size: 12px;
+    color: #cbd5e1;
+  }
+  .rule-v {
+    font-size: 13px;
+    font-weight: 800;
+    color: #f8fafc;
+    font-variant-numeric: tabular-nums;
+  }
+  .rule-hint {
+    font-size: 10px;
+    color: #94a3b8;
+    line-height: 1.45;
+    margin-top: 1px;
+  }
+  .cfg-btn-row {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
   @media (orientation: landscape) {
     .telemetry-bar { padding: 4px 10px; }
     .tele-item { padding: 2px 6px; }
@@ -1452,8 +1512,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
     <div id="cpSummary" class="cp-summary" title="点击定位到当前已解锁打卡点">正在同步小程序打卡点...</div>
     <button id="btnAutoSubBadge" class="valid-badge ok" type="button" title="点击快速开关自动提交">自动提交:开</button>
     <div class="cp-legend">
-      <span class="lg-item"><span class="lg-dot lg-checked"></span>已打</span>
-      <span class="lg-item"><span class="lg-dot lg-unlocked"></span>已解锁</span>
+      <span class="lg-item"><span class="lg-dot lg-checked"></span>已打卡</span>
+      <span class="lg-item"><span class="lg-dot lg-unlocked"></span>当前目标</span>
       <span class="lg-item"><span class="lg-dot lg-locked"></span>未解锁</span>
     </div>
   </div>
@@ -1528,56 +1588,48 @@ svg.leaflet-image-layer.leaflet-interactive path {
       <div class="cfg-item">
         <div class="cfg-info">
           <div class="cfg-label">达标后自动提交成绩</div>
-          <div class="cfg-desc">默认开启；打卡/距离/配速达到小程序服务端有效规则后，自动结束跑步并上传，服务端返回成功即完成提交</div>
+          <div class="cfg-desc">默认开启；距离、打卡与配速全部达到小程序服务端「运动有效」规则后，自动结束跑步并经小程序正式上传，服务端返回 code=0 即完成提交</div>
         </div>
         <button id="swAutoSubmit" class="switch on" type="button"></button>
       </div>
       <div class="cfg-item">
         <div class="cfg-info">
           <div class="cfg-label">自动控速（防配速违规）</div>
-          <div class="cfg-desc">自动跑期间若平均配速偏离有效区间则自动调速并提示；关闭后完全按滑块速度跑</div>
+          <div class="cfg-desc">自动跑期间若平均配速偏离服务端有效区间会自动调速并提示；关闭后完全按滑块速度跑</div>
         </div>
         <button id="swAutoPace" class="switch on" type="button"></button>
       </div>
-      <div class="cfg-item">
-        <div class="cfg-info">
-          <div class="cfg-label">有效打卡点数</div>
-          <div class="cfg-desc">自动读取小程序「运动有效-打卡数量」规则（实际打卡数需大于下限，如 >3 即至少打满 4 个）</div>
+      <div class="rule-box">
+        <div class="rule-head">
+          <span class="rule-title">有效规则（自动读取）</span>
+          <span id="ruleSourceTag" class="rule-src">读取中...</span>
         </div>
-        <div class="cfg-input-group">
-          <input id="inpTargetCp" class="cfg-num" type="number" min="1" max="30" step="1" value="4" readonly>
-          <span class="cfg-unit">个</span>
+        <div class="rule-row">
+          <span class="rule-k">有效打卡点数</span>
+          <span class="rule-v" id="valTargetCp">读取中...</span>
         </div>
+        <div class="rule-hint" id="hintTargetCp">正在读取小程序服务端「运动有效-打卡数量」规则...</div>
+        <div class="rule-row">
+          <span class="rule-k">目标有效距离</span>
+          <span class="rule-v" id="valTargetKm">读取中...</span>
+        </div>
+        <div class="rule-hint" id="hintTargetKm">正在读取小程序服务端「运动有效-有效距离」规则...</div>
+        <div class="rule-row">
+          <span class="rule-k">有效平均配速区间</span>
+          <span class="rule-v" id="valPaceRange">读取中...</span>
+        </div>
+        <div class="rule-hint" id="hintPaceRange">正在读取小程序服务端「运动有效-有效配速」规则...</div>
       </div>
+      <div id="autoSubmitStatus" class="cfg-status-box">正在读取小程序服务端有效规则（距离 / 打卡 / 配速）...</div>
       <div class="cfg-item">
         <div class="cfg-info">
-          <div class="cfg-label">目标有效距离</div>
-          <div class="cfg-desc">自动读取小程序「运动有效-有效距离」规则（总距离需大于下限）；未达标会自动沿打卡点补刷距离</div>
+          <div class="cfg-label">手动结束并提交</div>
+          <div class="cfg-desc">立即停止虚拟跑，调用小程序结束跑步并由 finish 页上传当前成绩</div>
         </div>
-        <div class="cfg-input-group">
-          <input id="inpTargetKm" class="cfg-num" type="number" min="0.1" max="20" step="0.1" value="2.0" readonly>
-          <span class="cfg-unit">km</span>
+        <div class="cfg-btn-row">
+          <button id="btnRefreshRules" class="cfg-action-btn" type="button">刷新规则</button>
+          <button id="btnSubmitNow" class="cfg-action-btn primary" type="button">立即提交</button>
         </div>
-      </div>
-      <div class="cfg-item">
-        <div class="cfg-info">
-          <div class="cfg-label">有效平均配速区间</div>
-          <div class="cfg-desc">自动读取小程序「运动有效-有效配速」区间；自动跑期间若平均配速偏快或偏慢会自动调速拉回</div>
-        </div>
-        <div class="cfg-input-group">
-          <input id="inpMinPace" class="cfg-num" type="number" min="1.5" max="15" step="0.5" value="3.0" style="width:46px;" readonly>
-          <span class="cfg-unit">~</span>
-          <input id="inpMaxPace" class="cfg-num" type="number" min="2" max="20" step="0.5" value="9.0" style="width:46px;" readonly>
-          <span class="cfg-unit">分</span>
-        </div>
-      </div>
-      <div id="autoSubmitStatus" class="cfg-status-box">正在读取小程序有效规则（距离 / 打卡 / 配速）...</div>
-      <div class="cfg-item">
-        <div class="cfg-info">
-          <div class="cfg-label">手动触发校验提交</div>
-          <div class="cfg-desc">立即停止虚拟跑，调用小程序结束跑步并上传当前成绩</div>
-        </div>
-        <button id="btnSubmitNow" class="cfg-action-btn primary" type="button">立即检测提交</button>
       </div>
     </div>
 
@@ -1858,26 +1910,21 @@ svg.leaflet-image-layer.leaflet-interactive path {
         var rules = buildRules(gd);
         var base = {
           ok: false,
+          reason: '',
           route: '',
           hasRunningPage: !!page,
           phase: '',
-          startNum: 0,
-          isRunning: false,
-          btnLoading: false,
-          runDakaFinish: false,
-          dakaName: '',
-          checkRadiusM: 50,
-          lc: '0.00',
-          js: '00:00:00',
-          sd: '0.000',
-          duration: 0,
-          distanceMeters: 0,
-          avgPaceSecPerKm: 0,
+          running: false,
+          busy: false,
           loggedIn: !!gd.loggedIn,
           userName: String(gd.name || ''),
           userNo: String(gd.xgh || ''),
+          durationSec: 0,
+          distanceMeters: 0,
+          distanceKm: 0,
+          paceSecPerKm: 0,
+          paceMinPerKm: 0,
           checkinMode: '',
-          checkinLogic: '',
           guided: false,
           guidedSeqReady: false,
           guideText: '',
@@ -1888,6 +1935,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
           seqTotal: 0,
           checkInsCount: 0,
           checkedCount: 0,
+          currentName: '',
+          allSeqChecked: false,
+          checkRadiusM: 50,
+          hasDraft: false,
+          locMode: '',
           rules: rules,
           lastAutoSubmit: state.lastAutoSubmit,
           lastRunSubmit: state.lastRunSubmit,
@@ -1930,18 +1982,17 @@ svg.leaflet-image-layer.leaflet-interactive path {
             var lng = Number(g.lng);
             if (!isFinite(lat) || !isFinite(lng)) continue;
             var pid = String(g.pointId || g.id || gi);
-            // Guided mode is strictly ordered by sequence index (same pointId may legitimately appear twice later)
+            // Guided mode is strictly ordered by sequence index (the same pointId may legitimately appear twice)
             var isChecked = gi < seqIndex;
             var st = isChecked ? 'checked' : (gi === seqIndex ? 'unlocked' : 'locked');
             items.push({
               index: gi + 1,
               id: pid,
-              name: String(g.name || ('打卡点' + (gi + 1))),
+              name: String(g.name || ('\u6253\u5361\u70b9' + (gi + 1))),
               lat: lat,
               lng: lng,
               active: isChecked,
               status: st,
-              distanceText: '',
               groupId: String(vm.seqGroupId || ''),
               seq: Number(g.seq) || (gi + 1)
             });
@@ -1958,12 +2009,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
             items.push({
               index: pi + 1,
               id: cid,
-              name: String(c.name || ('打卡点' + (pi + 1))),
+              name: String(c.name || ('\u6253\u5361\u70b9' + (pi + 1))),
               lat: plat,
               lng: plng,
               active: cChecked,
               status: cChecked ? 'checked' : 'unlocked',
-              distanceText: '',
               groupId: String(c.groupId || '')
             });
           }
@@ -1980,26 +2030,18 @@ svg.leaflet-image-layer.leaflet-interactive path {
             if (items[ui].status !== 'checked') { currentName = items[ui].name; break; }
           }
         }
-        var runDakaFinish = mode === 'guided'
-          ? (guidedSeq.length > 0 && seqIndex >= guidedSeq.length)
-          : (items.length > 0 && checkedCount >= items.length);
         base.ok = true;
         base.route = String(page.route || '');
         base.phase = phase;
-        base.startNum = isRunning ? 1 : 0;
-        base.isRunning = isRunning;
-        base.btnLoading = !!d.btnLoading || !!vm._confirming;
-        base.runDakaFinish = runDakaFinish;
-        base.dakaName = currentName;
-        base.checkRadiusM = radius;
-        base.lc = (distanceMeters / 1000).toFixed(2);
+        base.running = isRunning;
+        base.busy = !!d.btnLoading || !!vm._confirming;
+        base.durationSec = durationSec;
         base.distanceMeters = Math.round(distanceMeters);
-        base.js = fmtDuration(durationSec);
-        base.duration = durationSec;
-        base.avgPaceSecPerKm = paceSecPerKm;
-        base.sd = paceMinPerKm > 0 ? paceMinPerKm.toFixed(3) : '0.000';
+        base.distanceKm = Math.round(distanceMeters / 10) / 100;
+        base.paceSecPerKm = paceSecPerKm;
+        base.paceMinPerKm = Math.round(paceMinPerKm * 1000) / 1000;
+        base.loggedIn = !!gd.loggedIn;
         base.checkinMode = mode;
-        base.checkinLogic = String(vm.checkinLogic || mode);
         base.guided = mode === 'guided';
         base.guidedSeqReady = guidedSeq.length > 0;
         base.guideText = String(d.guideText || '');
@@ -2010,6 +2052,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
         base.seqTotal = guidedSeq.length;
         base.checkInsCount = checkIns.length;
         base.checkedCount = checkedCount;
+        base.currentName = currentName;
+        base.allSeqChecked = mode === 'guided'
+          ? (guidedSeq.length > 0 && seqIndex >= guidedSeq.length)
+          : (items.length > 0 && checkedCount >= items.length);
+        base.checkRadiusM = radius;
         base.hasDraft = !!d.hasDraft;
         base.locMode = String(d.locMode || '');
         base.items = items;
@@ -2850,117 +2897,190 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var autoExtending = false;
   var lastPaceAdjustAt = 0;
   var manualSpeedAt = 0;
+  var RULES_KEY = 'qust_aio_run_rules_v1';
+  var SERVER_BASE = 'https://run.aioffice.beer';
+  var RULE_REFRESH_MS = 60000;
+  var lastRuleFetchAt = 0;
 
-  function syncRulesToState(d) {
-    if (!d || !Array.isArray(d.rules) || d.rules.length === 0) {
-      state.hasServerRules = false;
-      return false;
+  // Live "运动有效" rules, read directly from the mini program server (/api/system-params).
+  // Rule semantics mirror the mini program's utils/valid.js:
+  //   EffectiveDistance -> distanceKm > min
+  //   check-ins         -> checkInsCount > min   (so required punches = floor(min) + 1)
+  //   EffectivePace     -> paceMin <= min/km <= paceMax
+  var rulesState = {
+    ready: false,
+    source: 'none', // 'server' | 'app' | 'cache' | 'default'
+    fetchedAt: 0,
+    checkins: { enabled: false, min: 3, required: 4 },
+    distance: { enabled: false, min: 2 },
+    pace: { enabled: false, min: 3, max: 9 },
+    raw: []
+  };
+
+  function parseRulesArray(list, source) {
+    var out = {
+      enabledKeys: [],
+      source: source || 'none',
+      fetchedAt: Date.now(),
+      checkins: { enabled: false, min: 3, required: 4 },
+      distance: { enabled: false, min: 2 },
+      pace: { enabled: false, min: 3, max: 9 }
+    };
+    if (Array.isArray(list)) {
+      for (var i = 0; i < list.length; i++) {
+        var it = list[i];
+        if (!it || it.group !== '\u8fd0\u52a8\u6709\u6548' || !it.enabled) continue;
+        if (it.key === 'check-ins' && isFinite(Number(it.min))) {
+          out.checkins.enabled = true;
+          out.checkins.min = Number(it.min);
+          out.checkins.required = Math.max(1, Math.floor(Number(it.min)) + 1);
+          out.enabledKeys.push('check-ins');
+        } else if (it.key === 'EffectiveDistance' && isFinite(Number(it.min))) {
+          out.distance.enabled = true;
+          out.distance.min = Number(it.min);
+          out.enabledKeys.push('EffectiveDistance');
+        } else if (it.key === 'EffectivePace' && isFinite(Number(it.min)) && isFinite(Number(it.max))) {
+          out.pace.enabled = true;
+          out.pace.min = Number(it.min);
+          out.pace.max = Number(it.max);
+          out.enabledKeys.push('EffectivePace');
+        }
+      }
     }
-    var dist = null, cp = null, pace = null;
-    for (var i = 0; i < d.rules.length; i++) {
-      var r = d.rules[i];
-      if (!r || r.group !== '\u8fd0\u52a8\u6709\u6548' || !r.enabled) continue;
-      if (r.key === 'EffectiveDistance' && isFinite(r.min)) dist = r;
-      else if (r.key === 'check-ins' && isFinite(r.min)) cp = r;
-      else if (r.key === 'EffectivePace' && isFinite(r.min) && isFinite(r.max)) pace = r;
+    return out;
+  }
+
+  function applyRuleList(list, source, persist) {
+    if (!Array.isArray(list) || list.length === 0) return false;
+    var parsed = parseRulesArray(list, source);
+    if (parsed.enabledKeys.length === 0) return false;
+    var before = JSON.stringify([rulesState.checkins, rulesState.distance, rulesState.pace, rulesState.source, rulesState.ready]);
+    var after = JSON.stringify([parsed.checkins, parsed.distance, parsed.pace, parsed.source, true]);
+    var changed = before !== after;
+    rulesState.ready = true;
+    rulesState.source = parsed.source;
+    rulesState.fetchedAt = parsed.fetchedAt;
+    rulesState.checkins = parsed.checkins;
+    rulesState.distance = parsed.distance;
+    rulesState.pace = parsed.pace;
+    rulesState.raw = list;
+    state.reqCheckIns = parsed.checkins.required;
+    state.reqCheckInsMin = parsed.checkins.min;
+    state.reqDistanceKm = parsed.distance.min;
+    state.paceMin = parsed.pace.min;
+    state.paceMax = parsed.pace.max;
+    if (persist) {
+      try {
+        wad.localStorage.set(RULES_KEY, { list: list, savedAt: Date.now() });
+      } catch (e) {}
     }
-    var changed = false;
-    if (cp) {
-      var needCp = Math.max(1, Math.floor(Number(cp.min)) + 1);
-      if (state.targetCheckpoints !== needCp) { state.targetCheckpoints = needCp; changed = true; }
-    }
-    if (dist) {
-      var needKm = Number(dist.min);
-      if (isFinite(needKm) && state.targetKm !== needKm) { state.targetKm = needKm; changed = true; }
-    }
-    if (pace) {
-      if (state.minPaceMin !== Number(pace.min)) { state.minPaceMin = Number(pace.min); changed = true; }
-      if (state.maxPaceMin !== Number(pace.max)) { state.maxPaceMin = Number(pace.max); changed = true; }
-    }
-    state.hasServerRules = !!(dist || cp || pace);
     return changed;
   }
 
-  function evaluateRunValidity(d) {
-    var lcNum = Number(d && d.lc) || 0;
-    var sdNum = Number(d && d.sd) || 0;
-    var items = (d && Array.isArray(d.items)) ? d.items : [];
-    var checkedCount = 0;
-    for (var i = 0; i < items.length; i++) {
-      if (items[i].status === 'checked') checkedCount++;
+  async function refreshRulesFromServer(silent) {
+    try {
+      var res = await wad.http.get(SERVER_BASE + '/api/system-params', {
+        timeout: 4000,
+        headers: { 'User-Agent': 'WeAppDev-QustRunAIO/1.1' }
+      });
+      if (!res || !res.ok || (res.status && (res.status < 200 || res.status >= 300))) return false;
+      var body = res.data !== undefined ? res.data : res.body;
+      if (typeof body === 'string') {
+        try { body = JSON.parse(body); } catch (e) { return false; }
+      }
+      var list = (body && Number(body.code) === 0 && Array.isArray(body.data)) ? body.data : (Array.isArray(body) ? body : null);
+      if (!list) return false;
+      var changed = applyRuleList(list, 'server', true);
+      if (changed) {
+        try { await publishState(true); } catch (e) {}
+        try { await CheckpointSync.sync(true); } catch (e) {}
+      }
+      return true;
+    } catch (e) {
+      return false;
     }
-    var rules = (d && Array.isArray(d.rules)) ? d.rules : [];
-    var ruleDist = null, ruleCp = null, rulePace = null;
-    for (var r = 0; r < rules.length; r++) {
-      var ru = rules[r];
-      if (!ru || ru.group !== '\u8fd0\u52a8\u6709\u6548' || !ru.enabled) continue;
-      if (ru.key === 'EffectiveDistance') ruleDist = ru;
-      else if (ru.key === 'check-ins') ruleCp = ru;
-      else if (ru.key === 'EffectivePace') rulePace = ru;
-    }
-    var checkInsCount = (d && typeof d.checkInsCount === 'number') ? d.checkInsCount : checkedCount;
-    var reqCp = ruleCp ? Math.max(1, Math.floor(Number(ruleCp.min)) + 1)
-      : Math.min(state.targetCheckpoints || 3, items.length || state.targetCheckpoints || 3);
-    var cpOk = ruleCp ? (checkInsCount > Number(ruleCp.min))
-      : (reqCp === 0 || checkedCount >= reqCp);
-    var distOk = ruleDist ? (lcNum > Number(ruleDist.min))
-      : (lcNum >= state.targetKm);
-    var paceMin = rulePace ? Number(rulePace.min) : state.minPaceMin;
-    var paceMax = rulePace ? Number(rulePace.max) : state.maxPaceMin;
-    var paceOk = sdNum > 0 && sdNum >= paceMin && sdNum <= paceMax;
-    var isRunning = Number(d && d.startNum || 0) === 1;
+  }
+
+  function ruleInfoSnapshot() {
     return {
-      isRunning: isRunning,
-      isValid: isRunning && distOk && cpOk && paceOk,
+      ready: !!rulesState.ready,
+      source: rulesState.source,
+      fetchedAt: rulesState.fetchedAt,
+      checkins: { enabled: !!rulesState.checkins.enabled, min: rulesState.checkins.min, required: rulesState.checkins.required },
+      distance: { enabled: !!rulesState.distance.enabled, min: rulesState.distance.min },
+      pace: { enabled: !!rulesState.pace.enabled, min: rulesState.pace.min, max: rulesState.pace.max }
+    };
+  }
+
+  function evaluateRunValidity(d) {
+    var distanceKm = (d && typeof d.distanceKm === 'number') ? d.distanceKm : 0;
+    var paceMin = (d && typeof d.paceMinPerKm === 'number') ? d.paceMinPerKm : 0;
+    var checkInsCount = (d && typeof d.checkInsCount === 'number') ? d.checkInsCount : 0;
+    var items = (d && Array.isArray(d.items)) ? d.items : [];
+    var r = rulesState;
+    var cpOk = !r.checkins.enabled || checkInsCount > r.checkins.min;
+    var distOk = !r.distance.enabled || distanceKm > r.distance.min;
+    var paceOk = !r.pace.enabled || (paceMin > 0 && paceMin >= r.pace.min && paceMin <= r.pace.max);
+    var running = !!(d && d.running);
+    return {
+      running: running,
+      rulesReady: !!r.ready,
+      isValid: running && !!r.ready && distOk && cpOk && paceOk,
       distOk: distOk,
       cpOk: cpOk,
       paceOk: paceOk,
-      checkedCount: checkInsCount,
-      reqCpCount: reqCp,
+      checkInsCount: checkInsCount,
+      requiredCheckIns: r.checkins.required,
+      checkInsMin: r.checkins.min,
       totalCpCount: items.length,
-      lcNum: lcNum,
-      sdNum: sdNum,
-      ruleDistMin: ruleDist ? Number(ruleDist.min) : state.targetKm,
-      ruleCpMin: ruleCp ? Number(ruleCp.min) : Math.max(0, state.targetCheckpoints - 1),
-      rulePaceMin: paceMin,
-      rulePaceMax: paceMax,
-      hasServerRules: !!(ruleDist || ruleCp || rulePace)
+      distanceKm: distanceKm,
+      distanceMinKm: r.distance.min,
+      paceMinPerKm: paceMin,
+      paceRuleMin: r.pace.min,
+      paceRuleMax: r.pace.max,
+      checkinsRuleEnabled: !!r.checkins.enabled,
+      distanceRuleEnabled: !!r.distance.enabled,
+      paceRuleEnabled: !!r.pace.enabled,
+      rulesSource: r.source
     };
   }
 
   function adjustAutoPace(d) {
     if (!state.autoRunActive || !state.autoPaceEnabled || state.mode !== 'running') return;
-    if (!d || !d.ok || Number(d.startNum || 0) !== 1) return;
+    if (!d || !d.ok || !d.running) return;
+    if (!rulesState.ready || !rulesState.pace.enabled) return;
     var now = Date.now();
     if (now - lastPaceAdjustAt < 3000) return;
 
-    var sd = Number(d.sd) || 0;
-    var lc = Number(d.lc) || 0;
-    if (sd <= 0 || lc < 0.05) return;
+    var pace = Number(d.paceMinPerKm) || 0;
+    var distKm = Number(d.distanceKm) || 0;
+    if (pace <= 0 || distKm < 0.05) return;
 
-    var safeMin = state.minPaceMin + 0.25;
-    var safeMax = Math.max(safeMin + 0.5, state.maxPaceMin - 0.4);
+    var pMin = rulesState.pace.min;
+    var pMax = rulesState.pace.max;
+    var safeMin = pMin + 0.25;
+    var safeMax = Math.max(safeMin + 0.5, pMax - 0.4);
     var maxSafeSpd = Math.max(1.2, Math.min(8.0, 1000 / (safeMin * 60)));
     var minSafeSpd = Math.max(1.0, Math.min(7.5, 1000 / (safeMax * 60)));
-    var inHardViolation = (sd < state.minPaceMin) || (sd > state.maxPaceMin);
+    var inHardViolation = (pace < pMin) || (pace > pMax);
     // Give manual slider changes a 10s grace window unless average pace already violated the hard limit
     if (!inHardViolation && (now - manualSpeedAt < 10000)) return;
 
     var nextSpd = state.speedMs;
     var note = '';
 
-    if (sd < state.minPaceMin) {
+    if (pace < pMin) {
       nextSpd = Number(Math.max(1.2, Math.min(minSafeSpd, 1.5)).toFixed(1));
-      note = '平均配速 ' + sd.toFixed(2) + '分/km 过快（限≥' + state.minPaceMin + '分），已自动降至 ' + nextSpd + 'm/s 拉回';
-    } else if (sd < safeMin && state.speedMs > maxSafeSpd + 0.2) {
+      note = '\u5e73\u5747\u914d\u901f ' + pace.toFixed(2) + ' \u5206/km \u8fc7\u5feb\uff08\u6709\u6548\u533a\u95f4\u2265' + pMin + ' \u5206\uff09\uff0c\u5df2\u81ea\u52a8\u964d\u901f\u81f3 ' + nextSpd + 'm/s \u62c9\u56de';
+    } else if (pace < safeMin && state.speedMs > maxSafeSpd + 0.2) {
       nextSpd = Number(maxSafeSpd.toFixed(1));
-      note = '平均配速 ' + sd.toFixed(2) + '分/km 接近上限，已自动稳速至 ' + nextSpd + 'm/s';
-    } else if (sd > state.maxPaceMin) {
+      note = '\u5e73\u5747\u914d\u901f ' + pace.toFixed(2) + ' \u5206/km \u63a5\u8fd1\u4e0b\u9650\uff0c\u5df2\u81ea\u52a8\u7a33\u901f\u81f3 ' + nextSpd + 'm/s';
+    } else if (pace > pMax) {
       nextSpd = Number(Math.min(7.5, Math.max(maxSafeSpd, 5.5)).toFixed(1));
-      note = '平均配速 ' + sd.toFixed(2) + '分/km 过慢（限≤' + state.maxPaceMin + '分），已自动提速至 ' + nextSpd + 'm/s';
-    } else if (sd > safeMax && state.speedMs < minSafeSpd - 0.2) {
+      note = '\u5e73\u5747\u914d\u901f ' + pace.toFixed(2) + ' \u5206/km \u8fc7\u6162\uff08\u6709\u6548\u533a\u95f4\u2264' + pMax + ' \u5206\uff09\uff0c\u5df2\u81ea\u52a8\u63d0\u901f\u81f3 ' + nextSpd + 'm/s';
+    } else if (pace > safeMax && state.speedMs < minSafeSpd - 0.2) {
       nextSpd = Number(minSafeSpd.toFixed(1));
-      note = '平均配速 ' + sd.toFixed(2) + '分/km 接近下限，已自动提速至 ' + nextSpd + 'm/s';
+      note = '\u5e73\u5747\u914d\u901f ' + pace.toFixed(2) + ' \u5206/km \u63a5\u8fd1\u4e0a\u9650\uff0c\u5df2\u81ea\u52a8\u63d0\u901f\u81f3 ' + nextSpd + 'm/s';
     }
 
     nextSpd = Math.max(1.0, Math.min(8.0, nextSpd));
@@ -3106,7 +3226,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
       }
       state.lastMsg = targetCp
         ? ('规划前往下一打卡点：' + targetCp.name)
-        : ('打卡已达标(' + vc.checkedCount + '/' + vc.reqCpCount + ')，校内补刷距离中...');
+        : (vc.cpOk
+          ? ('打卡已达标（已打 ' + vc.checkInsCount + ' 次 / 需 >' + vc.checkInsMin + ' 次），继续补刷距离中...')
+          : '继续往返补刷距离中...');
       await publishState(true);
 
       var built = await buildCampusRoadLoop(items, state.currentPos, targetCp);
@@ -3184,19 +3306,38 @@ svg.leaflet-image-layer.leaflet-interactive path {
     var latestData = {
       ok: false,
       route: '',
-      hasStartRun: false,
-      startNum: 0,
-      isRunning: false,
-      btnLoading: false,
-      runDakaFinish: false,
-      dakaName: '',
+      hasRunningPage: false,
+      phase: '',
+      running: false,
+      busy: false,
+      loggedIn: false,
+      userName: '',
+      userNo: '',
+      durationSec: 0,
+      distanceMeters: 0,
+      distanceKm: 0,
+      paceSecPerKm: 0,
+      paceMinPerKm: 0,
       checkRadiusM: 50,
-      lc: '0.00',
-      js: '00:00:00',
-      sd: '0.00',
-      duration: 0,
+      checkinMode: '',
+      guided: false,
+      guidedSeqReady: false,
+      guideText: '',
+      guideGroup: '',
+      seqToken: '',
+      seqGroupId: '',
+      seqIndex: 0,
+      seqTotal: 0,
+      checkInsCount: 0,
+      checkedCount: 0,
+      currentName: '',
+      allSeqChecked: false,
       lastAutoSubmit: null,
+      lastRunSubmit: null,
+      autoSubmitPending: false,
+      submitStage: '',
       validCheck: null,
+      rules: [],
       items: [],
       syncedAt: 0
     };
@@ -3210,14 +3351,14 @@ svg.leaflet-image-layer.leaflet-interactive path {
       }
       var parts = [
         d.route,
-        d.startNum || 0,
-        d.isRunning ? '1' : '0',
-        d.runDakaFinish ? '1' : '0',
-        d.dakaName,
+        d.phase,
+        d.running ? '1' : '0',
+        d.busy ? '1' : '0',
+        d.currentName,
         d.checkRadiusM,
-        d.lc || '0.00',
-        d.js || '00:00:00',
-        d.sd || '0.00',
+        (d.distanceKm || 0).toFixed(2),
+        d.durationSec || 0,
+        (d.paceMinPerKm || 0).toFixed(2),
         d.checkinMode || '',
         d.guidedSeqReady ? 'G1' : 'G0',
         (d.seqIndex || 0) + '/' + (d.seqTotal || 0) + '/' + (d.checkInsCount || 0),
@@ -3236,6 +3377,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
       if (busy) return latestData;
       busy = true;
       try {
+        // Keep the rule set fresh in the background (direct GET /api/system-params)
+        if (Date.now() - lastRuleFetchAt > RULE_REFRESH_MS) {
+          lastRuleFetchAt = Date.now();
+          refreshRulesFromServer(true);
+        }
         var res = await wad.runtime.logicRuntime.eval({
           expression: 'JSON.stringify(globalThis.__WAD_QUST_AIO_RUN_LOGIC__ ? globalThis.__WAD_QUST_AIO_RUN_LOGIC__.readCheckpoints() : {ok:false,reason:"no_hook",items:[]})'
         });
@@ -3243,10 +3389,15 @@ svg.leaflet-image-layer.leaflet-interactive path {
         if (typeof raw === 'string' && raw.length > 0) {
           var parsed = JSON.parse(raw);
           parsed.syncedAt = Date.now();
-          syncRulesToState(parsed);
+          // Fallback rule source: app globalData.systemParams (same /api/system-params payload)
+          if (Array.isArray(parsed.rules) && parsed.rules.length > 0) {
+            if (!rulesState.ready || rulesState.source !== 'server') {
+              applyRuleList(parsed.rules, 'app', false);
+            }
+          }
           parsed.validCheck = evaluateRunValidity(parsed);
 
-          if (Number(parsed.startNum || 0) !== 1) {
+          if (!parsed.running) {
             autoSubmitTriggered = false;
           } else if (parsed.lastAutoSubmit && parsed.lastAutoSubmit.status === 'rejected' &&
             Date.now() - parsed.lastAutoSubmit.at < 8000) {
@@ -3262,14 +3413,14 @@ svg.leaflet-image-layer.leaflet-interactive path {
             } catch (e) {}
           }
 
-          if (state.autoRunActive && parsed.validCheck.isRunning && !parsed.validCheck.isValid) {
+          if (state.autoRunActive && parsed.validCheck.running && !parsed.validCheck.isValid) {
             adjustAutoPace(parsed);
           }
 
-          if (state.autoSubmitEnabled && parsed.ok && parsed.validCheck.isValid && !autoSubmitTriggered && !parsed.btnLoading && !parsed.autoSubmitPending) {
+          if (state.autoSubmitEnabled && parsed.ok && parsed.validCheck.isValid && !autoSubmitTriggered && !parsed.busy && !parsed.autoSubmitPending) {
             autoSubmitTriggered = true;
             busy = false;
-            await executeAutoSubmit('成绩已达标，正在结束跑步并自动上传...');
+            await executeAutoSubmit('\u6210\u7ee9\u5df2\u8fbe\u6807\uff0c\u6b63\u5728\u7ed3\u675f\u8dd1\u6b65\u5e76\u81ea\u52a8\u4e0a\u4f20...');
             return latestData;
           }
         }
@@ -3300,11 +3451,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
     autoSubmitEnabled: true,
     autoSubmitExplicit: false,
     autoPaceEnabled: true,
-    targetCheckpoints: 4,
-    targetKm: 2.0,
-    minPaceMin: 3.0,
-    maxPaceMin: 9.0,
-    hasServerRules: false,
+    // mirrors auto-derived from live server rules (ruleInfoSnapshot is the source of truth)
+    reqCheckIns: 4,
+    reqCheckInsMin: 3,
+    reqDistanceKm: 2,
+    paceMin: 3,
+    paceMax: 9,
     paceNotice: null,
     baseRoutePoints: [],
     routePoints: [],
@@ -3373,10 +3525,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
         autoSubmitEnabled: state.autoSubmitEnabled,
         autoSubmitExplicit: state.autoSubmitExplicit,
         autoPaceEnabled: state.autoPaceEnabled,
-        targetCheckpoints: state.targetCheckpoints,
-        targetKm: state.targetKm,
-        minPaceMin: state.minPaceMin,
-        maxPaceMin: state.maxPaceMin,
         lastPos: state.currentPos
       });
     } catch (e) {}
@@ -3411,12 +3559,13 @@ svg.leaflet-image-layer.leaflet-interactive path {
       autoRunPhase: state.autoRunPhase,
       autoSubmitEnabled: state.autoSubmitEnabled,
       autoPaceEnabled: state.autoPaceEnabled,
-      hasServerRules: !!state.hasServerRules,
+      ruleInfo: ruleInfoSnapshot(),
+      reqCheckIns: state.reqCheckIns,
+      reqCheckInsMin: state.reqCheckInsMin,
+      reqDistanceKm: state.reqDistanceKm,
+      paceMin: state.paceMin,
+      paceMax: state.paceMax,
       savedRoutes: buildSavedRoutesSummary(),
-      targetCheckpoints: state.targetCheckpoints,
-      targetKm: state.targetKm,
-      minPaceMin: state.minPaceMin,
-      maxPaceMin: state.maxPaceMin,
       paceNotice: state.paceNotice,
       lapCount: state.lapCount,
       routePoints: state.routePoints,
@@ -4039,18 +4188,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
     if (typeof data.autoPaceEnabled === 'boolean') {
       state.autoPaceEnabled = data.autoPaceEnabled;
     }
-    if (typeof data.targetCheckpoints === 'number' && isFinite(data.targetCheckpoints) && data.targetCheckpoints >= 1 && data.targetCheckpoints <= 10) {
-      state.targetCheckpoints = Math.round(data.targetCheckpoints);
-    }
-    if (typeof data.targetKm === 'number' && isFinite(data.targetKm) && data.targetKm >= 0.1 && data.targetKm <= 20) {
-      state.targetKm = Number(data.targetKm.toFixed(2));
-    }
-    if (typeof data.minPaceMin === 'number' && isFinite(data.minPaceMin) && data.minPaceMin >= 1.0 && data.minPaceMin <= 15) {
-      state.minPaceMin = Number(data.minPaceMin.toFixed(1));
-    }
-    if (typeof data.maxPaceMin === 'number' && isFinite(data.maxPaceMin) && data.maxPaceMin >= 2.0 && data.maxPaceMin <= 25) {
-      state.maxPaceMin = Number(data.maxPaceMin.toFixed(1));
-    }
     await saveCfg();
     await publishState(true);
     await CheckpointSync.sync(true);
@@ -4146,7 +4283,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     state.lapCount = 0;
 
     // 1. Start the mini program run automatically if not running (no countdown in AiTiYu Run)
-    if (!cpData || Number(cpData.startNum || 0) !== 1) {
+    if (!cpData || !cpData.running) {
       state.lastMsg = '正在自动启动小程序跑步...';
       await publishState(true);
       try {
@@ -4183,13 +4320,10 @@ svg.leaflet-image-layer.leaflet-interactive path {
         await new Promise(function (r) { setTimeout(r, 300); });
         waited += 300;
         cpData = await CheckpointSync.sync(true);
-        if (cpData && Number(cpData.startNum || 0) === 1) {
-          if (cpData.checkinMode !== 'guided') break;
-          if (Array.isArray(cpData.items) && cpData.items.length > 0) break;
-        }
+        if (cpData && cpData.running && Array.isArray(cpData.items) && cpData.items.length > 0) break;
       }
       if (myGen !== generation || !state.autoRunActive) return { ok: false, cancelled: true };
-      if (!cpData || Number(cpData.startNum || 0) !== 1) {
+      if (!cpData || !cpData.running) {
         state.autoRunActive = false;
         if (state.routePoints.length >= 2) {
           lastPlannedCache = snapshotCurrentRouteForSave();
@@ -4199,8 +4333,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
         await publishState(true);
         return { ok: false, error: '等待小程序开始跑步超时，请确认已登录并停留在跑步页' };
       }
-    } else if (cpData && cpData.checkinMode === 'guided' && (!Array.isArray(cpData.items) || cpData.items.length === 0)) {
-      // Already running, but guided sequence not fetched yet: wait shortly
+    } else if (cpData && cpData.running && (!Array.isArray(cpData.items) || cpData.items.length === 0)) {
+      // Already running, but the checkpoint list / guided sequence is not ready yet: wait shortly
       var waitedSeq = 0;
       while (waitedSeq < 3000 && myGen === generation && state.autoRunActive) {
         await new Promise(function (r) { setTimeout(r, 250); });
@@ -4218,16 +4352,31 @@ svg.leaflet-image-layer.leaflet-interactive path {
         lastPlannedCache = snapshotCurrentRouteForSave();
       }
       state.mode = 'idle';
-      state.lastMsg = '未获取到打卡点（引导序列为空），请检查小程序登录状态后重试';
+      state.lastMsg = '未获取到打卡点（引导序列/打卡点列表为空），请检查小程序登录状态后重试';
       await publishState(true);
-      return { ok: false, error: '未获取到打卡点（引导序列为空），请确认已登录并停留在跑步页' };
+      return { ok: false, error: '未获取到打卡点（引导序列/打卡点列表为空），请确认已登录并停留在跑步页' };
     }
 
-    // 2. Clamp initial speed inside valid pace range only when autoPaceEnabled is ON
+    // Make sure the live "\u8fd0\u52a8\u6709\u6548" rules are loaded before planning
+    if (!rulesState.ready && cpData && Array.isArray(cpData.rules) && cpData.rules.length > 0) {
+      applyRuleList(cpData.rules, 'app', false);
+    }
+    if (!rulesState.ready) {
+      await refreshRulesFromServer(true);
+    }
+    if (!rulesState.ready) {
+      state.autoRunActive = false;
+      state.mode = 'idle';
+      state.lastMsg = '未读取到小程序「\u8fd0\u52a8\u6709\u6548」规则，请检查网络后重试';
+      await publishState(true);
+      return { ok: false, error: '未读取到小程序「\u8fd0\u52a8\u6709\u6548」规则（/api/system-params），请检查网络后重试' };
+    }
+
+    // 2. Clamp initial speed inside the live valid pace range (only when autoPaceEnabled is ON and the rule is enabled)
     var initSpeedNote = '';
-    if (state.autoPaceEnabled) {
-      var safeMin = state.minPaceMin + 0.25;
-      var safeMax = Math.max(safeMin + 0.5, state.maxPaceMin - 0.4);
+    if (state.autoPaceEnabled && rulesState.pace.enabled) {
+      var safeMin = state.paceMin + 0.25;
+      var safeMax = Math.max(safeMin + 0.5, state.paceMax - 0.4);
       var maxSafeSpd = Math.max(1.2, Math.min(8.0, 1000 / (safeMin * 60)));
       var minSafeSpd = Math.max(1.0, Math.min(7.5, 1000 / (safeMax * 60)));
       if (state.speedMs > maxSafeSpd) {
@@ -4305,7 +4454,14 @@ svg.leaflet-image-layer.leaflet-interactive path {
   });
 
   wad.message.handle('cp:submitNow', async function () {
-    return await executeAutoSubmit('正在手动触发成绩校验与提交...');
+    return await executeAutoSubmit('正在结束跑步并上传当前成绩...');
+  });
+
+  wad.message.handle('rules:refresh', async function () {
+    var ok = await refreshRulesFromServer(false);
+    await CheckpointSync.sync(true);
+    await publishState(true);
+    return { ok: ok, ruleInfo: ruleInfoSnapshot() };
   });
 
   wad.message.handle('loc:real', async function () {
@@ -4342,15 +4498,18 @@ svg.leaflet-image-layer.leaflet-interactive path {
         state.autoSubmitExplicit = true;
       }
       if (typeof saved.autoPaceEnabled === 'boolean') state.autoPaceEnabled = saved.autoPaceEnabled;
-      if (typeof saved.targetCheckpoints === 'number' && saved.targetCheckpoints >= 1 && saved.targetCheckpoints <= 10) state.targetCheckpoints = Math.round(saved.targetCheckpoints);
-      if (typeof saved.targetKm === 'number' && saved.targetKm >= 0.1 && saved.targetKm <= 20) state.targetKm = saved.targetKm;
-      if (typeof saved.minPaceMin === 'number' && saved.minPaceMin >= 1 && saved.minPaceMin <= 15) state.minPaceMin = saved.minPaceMin;
-      if (typeof saved.maxPaceMin === 'number' && saved.maxPaceMin >= 2 && saved.maxPaceMin <= 25) state.maxPaceMin = saved.maxPaceMin;
       if (saved.lastPos && typeof saved.lastPos.lat === 'number' && typeof saved.lastPos.lng === 'number') {
         state.currentPos = saved.lastPos;
       }
     }
   } catch (e) {}
+
+  try {
+    var cachedRules = await wad.localStorage.get(RULES_KEY);
+    if (cachedRules && Array.isArray(cachedRules.list)) applyRuleList(cachedRules.list, 'cache', false);
+  } catch (e) {}
+  lastRuleFetchAt = Date.now();
+  refreshRulesFromServer(true);
 
   await ensureStartPos();
   try {
@@ -4377,7 +4536,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     if (state.mode !== 'running') syncFabVisiblePages();
   }, 3000);
 
-  // Continuously sync QUST checkpoints & status from MiniProgram (every 1.5s, publishes only on change)
+  // Continuously sync AiTiYu Run (wx0896dbab0f8e8b26) run state & checkpoints (every 1.5s, publishes only on change)
   CheckpointSync.sync(true);
   setInterval(function () { CheckpointSync.sync(false); }, 1500);
 })();
@@ -4480,10 +4639,14 @@ svg.leaflet-image-layer.leaflet-interactive path {
   var elRouteList = document.getElementById('routeList');
   var elSwAutoSubmit = document.getElementById('swAutoSubmit');
   var elSwAutoPace = document.getElementById('swAutoPace');
-  var elInpTargetCp = document.getElementById('inpTargetCp');
-  var elInpTargetKm = document.getElementById('inpTargetKm');
-  var elInpMinPace = document.getElementById('inpMinPace');
-  var elInpMaxPace = document.getElementById('inpMaxPace');
+  var elValTargetCp = document.getElementById('valTargetCp');
+  var elValTargetKm = document.getElementById('valTargetKm');
+  var elValPaceRange = document.getElementById('valPaceRange');
+  var elHintTargetCp = document.getElementById('hintTargetCp');
+  var elHintTargetKm = document.getElementById('hintTargetKm');
+  var elHintPaceRange = document.getElementById('hintPaceRange');
+  var elRuleSourceTag = document.getElementById('ruleSourceTag');
+  var elBtnRefreshRules = document.getElementById('btnRefreshRules');
   var elAutoSubmitStatus = document.getElementById('autoSubmitStatus');
   var elBtnSubmitNow = document.getElementById('btnSubmitNow');
   var elSwLoop = document.getElementById('swLoop');
@@ -4540,6 +4703,60 @@ svg.leaflet-image-layer.leaflet-interactive path {
     var m = Math.floor(totalSec / 60);
     var s = totalSec % 60;
     return m + "'" + (s < 10 ? '0' + s : s) + '"/km';
+  }
+
+  function formatHms(sec) {
+    var total = Math.max(0, Math.floor(Number(sec) || 0));
+    var h = Math.floor(total / 3600);
+    var m = Math.floor((total % 3600) / 60);
+    var s2 = total % 60;
+    function p2(n) { return n < 10 ? '0' + n : '' + n; }
+    return p2(h) + ':' + p2(m) + ':' + p2(s2);
+  }
+
+  function sourceLabel(src) {
+    if (src === 'server') return '服务端实时';
+    if (src === 'app') return '小程序参数';
+    if (src === 'cache') return '本地缓存';
+    return '未同步';
+  }
+
+  function renderRuleBox(s) {
+    var r = s && s.ruleInfo ? s.ruleInfo : null;
+    if (!r || !r.ready) {
+      elRuleSourceTag.textContent = '读取中...';
+      elRuleSourceTag.className = 'rule-src warn';
+      elValTargetCp.textContent = '读取中...';
+      elValTargetKm.textContent = '读取中...';
+      elValPaceRange.textContent = '读取中...';
+      elHintTargetCp.textContent = '正在从 /api/system-params 读取「运动有效-打卡数量」规则...';
+      elHintTargetKm.textContent = '正在从 /api/system-params 读取「运动有效-有效距离」规则...';
+      elHintPaceRange.textContent = '正在从 /api/system-params 读取「运动有效-有效配速」规则...';
+      return;
+    }
+    elRuleSourceTag.textContent = sourceLabel(r.source);
+    elRuleSourceTag.className = 'rule-src' + (r.source === 'cache' ? ' warn' : '');
+    if (r.checkins && r.checkins.enabled) {
+      elValTargetCp.textContent = '至少 ' + r.checkins.required + ' 个';
+      elHintTargetCp.textContent = '服务端规则「打卡数量」：实际打卡次数需 > ' + r.checkins.min + ' 次，即至少打满 ' + r.checkins.required + ' 个；自动跑会按引导序列依次打卡';
+    } else {
+      elValTargetCp.textContent = '不限制';
+      elHintTargetCp.textContent = '服务端未启用「打卡数量」规则，不影响有效判定';
+    }
+    if (r.distance && r.distance.enabled) {
+      elValTargetKm.textContent = '> ' + r.distance.min + ' km';
+      elHintTargetKm.textContent = '服务端规则「有效距离」：总距离需严格大于 ' + r.distance.min + ' km；未达标会自动沿打卡点补刷距离';
+    } else {
+      elValTargetKm.textContent = '不限制';
+      elHintTargetKm.textContent = '服务端未启用「有效距离」规则，不影响有效判定';
+    }
+    if (r.pace && r.pace.enabled) {
+      elValPaceRange.textContent = r.pace.min + ' ~ ' + r.pace.max + ' 分/km';
+      elHintPaceRange.textContent = '服务端规则「有效配速」：平均配速需在 ' + r.pace.min + ' ~ ' + r.pace.max + ' 分/km 之间；自动跑会实时调速拉回区间';
+    } else {
+      elValPaceRange.textContent = '不限制';
+      elHintPaceRange.textContent = '服务端未启用「有效配速」规则，自动控速不会介入';
+    }
   }
 
   function updateSpeedUI(spd) {
@@ -4604,17 +4821,17 @@ svg.leaflet-image-layer.leaflet-interactive path {
     latestCpData = cpData;
     var items = Array.isArray(cpData.items) ? cpData.items : [];
 
-    // Update telemetry bar (距离 / 时间 / 平均配速)
-    var lcText = (cpData.ok && cpData.lc) ? String(cpData.lc) : '0.00';
-    var jsText = (cpData.ok && cpData.js) ? String(cpData.js) : '00:00:00';
-    var sdText = (cpData.ok && cpData.sd) ? formatSdPace(cpData.sd) : '--';
+    // Update telemetry bar (小程序距离 / 运动时长 / 平均配速)
+    var lcText = (cpData.ok && typeof cpData.distanceKm === 'number') ? cpData.distanceKm.toFixed(2) : '0.00';
+    var jsText = (cpData.ok && typeof cpData.durationSec === 'number') ? formatHms(cpData.durationSec) : '00:00:00';
+    var sdText = (cpData.ok && cpData.paceMinPerKm > 0) ? formatSdPace(cpData.paceMinPerKm) : '--';
     var vc = cpData.validCheck || null;
-    var targetKmShow = latestSnap && typeof latestSnap.targetKm === 'number' ? Number(latestSnap.targetKm).toFixed(1) : '2.0';
-    var targetCpShow = latestSnap && typeof latestSnap.targetCheckpoints === 'number' ? latestSnap.targetCheckpoints : 4;
-    var paceMinShow = latestSnap && typeof latestSnap.minPaceMin === 'number' ? latestSnap.minPaceMin : 3.0;
-    var paceMaxShow = latestSnap && typeof latestSnap.maxPaceMin === 'number' ? latestSnap.maxPaceMin : 9.0;
-    if (latestSnap && latestSnap.autoSubmitEnabled) {
-      elStatLc.textContent = lcText + '/' + targetKmShow + 'km';
+    var ruleInfo = latestSnap && latestSnap.ruleInfo ? latestSnap.ruleInfo : null;
+    var distRule = ruleInfo && ruleInfo.distance && ruleInfo.distance.enabled ? ruleInfo.distance : null;
+    var cpRule = ruleInfo && ruleInfo.checkins && ruleInfo.checkins.enabled ? ruleInfo.checkins : null;
+    var paceRule = ruleInfo && ruleInfo.pace && ruleInfo.pace.enabled ? ruleInfo.pace : null;
+    if (latestSnap && latestSnap.autoSubmitEnabled && distRule) {
+      elStatLc.textContent = lcText + '/' + distRule.min + 'km';
     } else {
       elStatLc.textContent = lcText + ' km';
     }
@@ -4639,21 +4856,27 @@ svg.leaflet-image-layer.leaflet-interactive path {
       } else {
         elAutoSubmitStatus.textContent = '等待读取小程序跑步页数据...';
       }
-    } else if (vc && vc.isRunning) {
-      var stParts = [
-        (vc.distOk ? '✓' : '○') + ' 距离 ' + lcText + 'km' + (vc.hasServerRules ? '(需>' + vc.ruleDistMin + ')' : ''),
-        (vc.cpOk ? '✓' : '○') + ' 打卡 ' + vc.checkedCount + (vc.hasServerRules ? ('(需>' + vc.ruleCpMin + '次)') : ('/' + vc.reqCpCount)),
-        (vc.paceOk ? '✓' : '○') + ' 配速 ' + sdText + (vc.hasServerRules ? ('(需' + vc.rulePaceMin + '~' + vc.rulePaceMax + '分)') : '')
-      ];
-      elAutoSubmitStatus.textContent = (vc.isValid ? '已全部达标！' : '跑步检测中：') + stParts.join(' · ');
-    } else {
-      if (cpData.guided && (!cpData.items || cpData.items.length === 0)) {
-        elAutoSubmitStatus.textContent = '引导打卡序列尚未下发：点击「自动跑」会自动启动小程序跑步并获取序列。';
-      } else if (cpData.rules && cpData.rules.length > 0) {
-        elAutoSubmitStatus.textContent = '已读取小程序有效规则：距离 > ' + targetKmShow + 'km · 打卡 > ' + Math.max(0, targetCpShow - 1) + ' 次（需打 ' + targetCpShow + ' 个）· 配速 ' + paceMinShow + '~' + paceMaxShow + ' 分/km。点击「自动跑」会自动开始跑步。';
+    } else if (vc && vc.running) {
+      if (!vc.rulesReady) {
+        elAutoSubmitStatus.textContent = '小程序有效规则尚未读取完成，稍候自动刷新检测...';
       } else {
-        elAutoSubmitStatus.textContent = '已下发 ' + items.length + ' 个打卡点（达标要求 ' + targetCpShow + ' 个），点击「自动跑」会自动开始跑步。';
+        var stParts = [
+          (vc.distOk ? '✓' : '○') + ' 距离 ' + lcText + 'km' + (vc.distanceRuleEnabled ? '(需>' + vc.distanceMinKm + 'km)' : ''),
+          (vc.cpOk ? '✓' : '○') + ' 打卡 ' + vc.checkInsCount + ' 次' + (vc.checkinsRuleEnabled ? ('(需>' + vc.checkInsMin + '次/至少' + vc.requiredCheckIns + '个)') : ''),
+          (vc.paceOk ? '✓' : '○') + ' 配速 ' + sdText + (vc.paceRuleEnabled ? ('(需' + vc.paceRuleMin + '~' + vc.paceRuleMax + '分)') : '')
+        ];
+        elAutoSubmitStatus.textContent = (vc.isValid ? '已全部达标！' : '跑步检测中：') + stParts.join(' · ');
       }
+    } else if (cpData.guided && items.length === 0) {
+      elAutoSubmitStatus.textContent = '引导打卡序列尚未下发：点击「自动跑」会自动启动小程序跑步并获取序列。';
+    } else if (ruleInfo && ruleInfo.ready) {
+      var ruleParts = [];
+      if (distRule) ruleParts.push('距离 > ' + distRule.min + 'km');
+      if (cpRule) ruleParts.push('打卡 > ' + cpRule.min + ' 次（至少 ' + cpRule.required + ' 个）');
+      if (paceRule) ruleParts.push('配速 ' + paceRule.min + '~' + paceRule.max + ' 分/km');
+      elAutoSubmitStatus.textContent = '已自动读取小程序有效规则：' + (ruleParts.length ? ruleParts.join(' · ') : '无限制项') + '。点击「自动跑」会自动开始跑步并按规则检测。';
+    } else {
+      elAutoSubmitStatus.textContent = '尚未读取到服务端有效规则，正在自动重试...';
     }
 
     // Update top checkpoint bar (badge lives outside cpSummary so it never clips!)
@@ -4670,12 +4893,14 @@ svg.leaflet-image-layer.leaflet-interactive path {
         if (items[i].status === 'checked') checkedCount++;
         else if (items[i].status === 'unlocked' && !unlockedItem) unlockedItem = items[i];
       }
-      if (cpData.runDakaFinish || checkedCount === items.length) {
+      if (cpData.allSeqChecked || checkedCount === items.length) {
         elCpSummary.innerHTML = '<span class="done">✓ 全部已打卡 (' + checkedCount + '/' + items.length + ')</span>';
+      } else if (cpRule && cpData.checkInsCount > cpRule.min) {
+        elCpSummary.innerHTML = '<span class="done">✓ 打卡已达标 (' + cpData.checkInsCount + '次/需>' + cpRule.min + ')</span>' + (unlockedItem ? ' · 当前: <b>' + escHtml(unlockedItem.name) + '</b>' : '');
       } else if (unlockedItem) {
         elCpSummary.innerHTML = '打卡 ' + checkedCount + '/' + items.length + ' · 当前: <b>' + escHtml(unlockedItem.name) + '</b>';
       } else {
-        elCpSummary.innerHTML = '打卡 ' + checkedCount + '/' + items.length + (cpData.dakaName ? ' · 当前: <b>' + escHtml(cpData.dakaName) + '</b>' : '');
+        elCpSummary.innerHTML = '打卡 ' + checkedCount + '/' + items.length + (cpData.currentName ? ' · 当前: <b>' + escHtml(cpData.currentName) + '</b>' : '');
       }
     }
 
@@ -4850,18 +5075,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       lastPaceNoticeAt = s.paceNotice.at;
       showToast(s.paceNotice.msg);
     }
-    if (document.activeElement !== elInpTargetCp && typeof s.targetCheckpoints === 'number') {
-      elInpTargetCp.value = String(s.targetCheckpoints);
-    }
-    if (document.activeElement !== elInpTargetKm && typeof s.targetKm === 'number') {
-      elInpTargetKm.value = String(s.targetKm);
-    }
-    if (document.activeElement !== elInpMinPace && typeof s.minPaceMin === 'number') {
-      elInpMinPace.value = String(s.minPaceMin);
-    }
-    if (document.activeElement !== elInpMaxPace && typeof s.maxPaceMin === 'number') {
-      elInpMaxPace.value = String(s.maxPaceMin);
-    }
+    renderRuleBox(s);
 
     if (!map) return;
 
@@ -5030,12 +5244,14 @@ svg.leaflet-image-layer.leaflet-interactive path {
     var spd = Math.max(1.0, Math.min(8.0, Number(elSpeedSlider.value) || 2.8));
     updateSpeedUI(spd);
     wad.message.callBackground('cfg:speed', { speedMs: spd });
-    if (latestSnap && latestSnap.autoRunActive && latestSnap.autoPaceEnabled !== false) {
+    if (latestSnap && latestSnap.autoRunActive && latestSnap.autoPaceEnabled !== false &&
+        latestSnap.ruleInfo && latestSnap.ruleInfo.pace && latestSnap.ruleInfo.pace.enabled) {
+      var pr = latestSnap.ruleInfo.pace;
       var paceMin = 1000 / (spd * 60);
-      if (paceMin < (latestSnap.minPaceMin || 3.0)) {
-        showToast('提示：' + spd.toFixed(1) + 'm/s 快于有效配速 ' + (latestSnap.minPaceMin || 3.0) + '分/km，平均配速超限时自动控速将介入（可在设置关闭）');
-      } else if (paceMin > (latestSnap.maxPaceMin || 9.0)) {
-        showToast('提示：' + spd.toFixed(1) + 'm/s 慢于有效配速 ' + (latestSnap.maxPaceMin || 9.0) + '分/km，平均配速偏慢时自动控速将介入');
+      if (paceMin < pr.min) {
+        showToast('提示：' + spd.toFixed(1) + 'm/s 快于有效配速 ' + pr.min + '分/km，平均配速超限时自动控速将介入（可在设置关闭）');
+      } else if (paceMin > pr.max) {
+        showToast('提示：' + spd.toFixed(1) + 'm/s 慢于有效配速 ' + pr.max + '分/km，平均配速偏慢时自动控速将介入');
       }
     }
   };
@@ -5129,21 +5345,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
     pushAutoSubmitCfg({ autoPaceEnabled: next });
     showToast(next ? '已开启自动控速：偏离配速区间时自动调速' : '已关闭自动控速：完全按滑块速度跑');
   };
-  elInpTargetCp.onchange = function () {
-    var v = Math.round(Number(elInpTargetCp.value));
-    if (isFinite(v) && v >= 1 && v <= 10) pushAutoSubmitCfg({ targetCheckpoints: v });
-  };
-  elInpTargetKm.onchange = function () {
-    var v = Number(elInpTargetKm.value);
-    if (isFinite(v) && v >= 0.1 && v <= 20) pushAutoSubmitCfg({ targetKm: v });
-  };
-  elInpMinPace.onchange = function () {
-    var v = Number(elInpMinPace.value);
-    if (isFinite(v) && v >= 1 && v <= 15) pushAutoSubmitCfg({ minPaceMin: v });
-  };
-  elInpMaxPace.onchange = function () {
-    var v = Number(elInpMaxPace.value);
-    if (isFinite(v) && v >= 2 && v <= 25) pushAutoSubmitCfg({ maxPaceMin: v });
+  elBtnRefreshRules.onclick = async function () {
+    showToast('正在从服务端刷新有效规则...');
+    var r = await wad.message.callBackground('rules:refresh', {});
+    if (r && r.ok) showToast('已从服务端刷新「运动有效」规则');
+    else showToast('规则刷新失败，请检查网络');
   };
   elBtnSubmitNow.onclick = async function () {
     showToast('正在结束跑步并上传当前成绩...');
