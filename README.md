@@ -17,6 +17,7 @@
 | **系统模拟定位桥接** | `sys-mock-loc` | `1.2.0` | 所有小程序 (`*`) | 实时读取安卓自带「模拟位置信息应用」的动态坐标与速度并同步到小程序，支持 0.2s~3s 刷新与地图偏移修正 |
 | **虚拟定位跑步** | `mock-run` | `1.4.0` | 所有小程序 (`*`) | 腾讯地图点击沿道路自动规划跑步路线，支持开机即用虚拟定位、统一 1~8 m/s 精准墙钟配速、常用路线保存与复用、实时平滑循环跑与独立设置页 |
 | **青科校园跑** | `qust-run` | `1.5.0` | 爱跑步Run (`wxfdec4683ede4b687`) | 校园跑特供版：支持保存与一键复用常用路线、自动沿道路打卡补距、自动控速与服务端确认有效自动提交 |
+| **青科校园跑·爱体育版** | `qust-run-aio` | `1.0.0` | 爱体育跑步 (`wx0896dbab0f8e8b26`) | 校园跑特供版（爱体育跑步）：复刻青科校园跑界面与功能，自动读取服务端有效规则、引导打卡序列同步、沿路打卡补距、自动控速与结束跑步自动上传 |
 
 ---
 
@@ -104,3 +105,28 @@ weappdev-plugins/
 └── plugins/
     └── <plugin-package>.html   # 单文件 HTML 插件（SDK v2）
 ```
+
+### 4. 青科校园跑·爱体育版 (`qust-run-aio` v1.0.0)
+
+* **源码文件**：[`plugins/qust-run-aio.html`](./plugins/qust-run-aio.html)
+* **GitHub Raw 直链**：
+  ```text
+  https://raw.githubusercontent.com/fangzi2006/weappdev-plugins/main/plugins/qust-run-aio.html
+  ```
+* **jsDelivr 加速直链**（国内网络推荐）：
+  ```text
+  https://cdn.jsdelivr.net/gh/fangzi2006/weappdev-plugins@main/plugins/qust-run-aio.html
+  ```
+* **gh-proxy 镜像加速**（jsDelivr 不可用时备用）：
+  ```text
+  https://v4.gh-proxy.org/https://raw.githubusercontent.com/fangzi2006/weappdev-plugins/main/plugins/qust-run-aio.html
+  ```
+
+**主要功能**：
+* 完整复刻 `qust-run` 的界面与交互（腾讯 / 高德底图切换、点选菜单与连点模式、沿道路 / 直线加下一点、常用路线保存与复用、循环跑、拟真微抖动、悬浮球显隐、独立设置页）；
+* **独立适配目标小程序** `wx0896dbab0f8e8b26`（爱体育跑步，服务端 `https://run.aioffice.beer`）：
+  * 自动读取服务端 `/api/system-params` 中「运动有效」规则并同步到设置页（当前：有效距离 `> 2.0km`、打卡数量 `> 3 次` 即至少打满 4 个、有效配速 `3~9 分/km`）；
+  * 实时同步 `pages/running/running` 的引导打卡序列（`POST /api/checkin-sequence`）与 `checkIns`，在地图上以三态区分 **已打卡 / 当前目标（含真实打卡半径虚线圈）/ 未解锁**；
+  * **自动开跑**：直接调用小程序开始跑步（`startRun`），等待引导序列下发后沿道路依次前往打卡点并自动补刷距离；
+  * **自动控速**：按有效配速区间自动调速，避免平均配速过快或过慢；
+  * **达标自动提交**：本地规则全部达标后自动调用结束跑步（`finishRun`）→ `pages/finish` 的 `/api/runs` 正式上传链路，并通过 `wx.request` Hook 捕获服务端返回码，仅 `code === 0` 视为提交成功，失败时保留原因提示、不误报。
